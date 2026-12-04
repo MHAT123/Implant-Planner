@@ -52,6 +52,35 @@ python -m pytest -q tests
 
 They run on Windows, macOS and Linux in GitHub Actions on every push.
 
+## Surgical guide (tooth-supported)
+
+`ImplantPlanner/ImplantPlannerLib/guide.py` designs a tooth-supported guide from an intraoral
+scan (STL, in the same LPS mm frame as the CBCT) and a guide plan JSON:
+
+```
+cd ImplantPlanner
+python -m ImplantPlannerLib.guide scan.stl plan.json out/
+```
+
+It writes `out/surgical_guide.stl` (closed, consistently wound binary STL) and
+`out/guide_report.txt` / `.json` (sleeves, H9/H11 offset per implant, checks, findings,
+SHA-256 of inputs and output). The plan JSON format is documented on `GuidePlan` in
+`guide.py`; implants use `PlannedImplant` from `models.py`.
+
+How it works: undercuts are blocked out along the path of insertion, the guide is a shell
+`intaglio_offset_mm` (0.10) to `+ shell_thickness_mm` (2.5) away from the teeth, covering the
+top `cover_depth_mm` (5) of the crowns, with a sleeve housing and bore per implant and
+inspection windows over cusp tips. All settings are in
+[`Resources/guide_sleeves.json`](ImplantPlanner/Resources/guide_sleeves.json).
+
+Sleeves: Neodent GM NGS narrow (125.135), regular (125.136) and wide (125.137), 4 mm high,
+H9 or H11 (sleeve top 9 or 11 mm above the implant platform). The lowest offset whose sleeve
+clears the teeth and gum is chosen. **The regular sleeve's outer diameter is not verified**
+(the manufacturer's shop lists an impossible value); measure a sleeve and update the JSON.
+
+Test on the public scan: `python scripts/make_guide_test_case.py Example_02.stl face_labels.npy case/`
+(scan from github.com/Tai-Hsien/Mesh_Labeler), then `IMPLANT_GUIDE_CASE=case python -m pytest tests/test_guide.py`.
+
 ## Roadmap
 
 1. Importer, checks, automatic segmentation and free STL export (this stage)

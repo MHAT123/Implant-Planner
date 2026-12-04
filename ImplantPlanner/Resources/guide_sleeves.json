@@ -1,0 +1,26 @@
+{
+  "_comment": "Neodent Grand Morse guided surgery (NGS) sleeves. Diameters in mm from the Straumann/Neodent eShop product pages; heights and H9/H11 offsets from the Neodent GM guided surgery manual (German edition, 10652). 'verified': false means a value could not be confirmed and must be checked against the sleeve in hand or the IFU before printing.",
+  "system": "Neodent GM Helix",
+  "sleeve_height_mm": 4.0,
+  "offsets_mm": {"H9": 9.0, "H11": 11.0},
+  "sleeves": {
+    "narrow": {"reference": "125.135", "colour": "violet", "inner_mm": 3.5, "outer_mm": 4.0, "stop_mm": 4.6, "verified": true,
+               "fits_helix_diameters_mm": [3.5]},
+    "regular": {"reference": "125.136", "colour": "blue", "inner_mm": 4.5, "outer_mm": 5.2, "stop_mm": 6.0, "verified": false,
+                "_note": "Shop lists the body as 6.9 mm, which is larger than its own 6.0 mm stop and equal to the wide sleeve, so it is a shop error. 5.2 mm is a placeholder; measure the sleeve.",
+                "fits_helix_diameters_mm": [3.5, 3.75, 4.0, 4.3]},
+    "wide": {"reference": "125.137", "colour": "green", "inner_mm": 6.2, "outer_mm": 6.9, "stop_mm": 7.4, "verified": true,
+             "fits_helix_diameters_mm": [5.0, 6.0]}
+  },
+  "guide_defaults": {
+    "intaglio_offset_mm": 0.10,
+    "shell_thickness_mm": 2.5,
+    "cover_depth_mm": 5.0,
+    "sleeve_wall_mm": 1.5,
+    "sleeve_fit_clearance_mm": 0.05,
+    "window_diameter_mm": 3.0,
+    "window_count": 4,
+    "window_min_spacing_mm": 12.0,
+    "voxel_mm": 0.2
+  }
+}
