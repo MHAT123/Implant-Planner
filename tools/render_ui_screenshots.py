@@ -151,65 +151,58 @@ def scale_bar(p, tf, s, px_mm, h):
 
 
 class Views(QtWidgets.QWidget):
-    """Stand-in for the Slicer dental layout, driven by the same site-selected event."""
+    """Stand-in for the Slicer dental layout, driven by the same site-selected event.
 
-    def __init__(self, demo: Path, shot3d: Path):
+    Images come from --views: pano.png, xs_<fdi>.png, axial_<fdi>.png (0.1 mm/px, overlays
+    drawn in), their .json geometry, and 3d.png. The plan comes from --plan (data.json).
+    """
+
+    def __init__(self, views: Path, plan: Path):
         super().__init__()
-        self.d = json.loads((demo / "data.json").read_text())
-        self.pano = QtGui.QImage(str(demo / "pano.jpg"))
-        self.xs = QtGui.QImage(str(demo / "xs.jpg"))
-        self.ax = QtGui.QImage(str(demo / "axial.jpg"))
+        self.dir = views
+        self.d = json.loads(plan.read_text())
+        self.pano_meta = json.loads((views / "pano.json").read_text())
+        self.pano = QtGui.QImage(str(views / "pano.png"))
         g = QtWidgets.QGridLayout(self)
         g.setContentsMargins(6, 6, 6, 6)
         g.setSpacing(6)
         self.v_pano = View("Panoramic", ("", "L", "", "R"))
-        self.v_xs = View("Cross-section", ("S", "B", "", "Li"))
+        self.v_xs = View("Cross-section", ("", "B", "", "Li"))
         self.v_ax = View("Axial", ("A", "L", "", "R"))
         self.v_3d = View("3D", ("", "", "", ""))
         g.addWidget(self.v_pano, 0, 0, 1, 3)
         g.addWidget(self.v_xs, 1, 0)
         g.addWidget(self.v_ax, 1, 1)
         g.addWidget(self.v_3d, 1, 2)
+        g.setColumnStretch(0, 4)
+        g.setColumnStretch(1, 5)
+        g.setColumnStretch(2, 5)
         g.setRowStretch(0, 4)
         g.setRowStretch(1, 6)
-        img3d = QtGui.QImage(str(shot3d))
-        if not img3d.isNull():
-            w, h = img3d.width(), img3d.height()
-            img3d = img3d.copy(int(w * 0.12), int(h * 0.22), int(w * 0.76), int(h * 0.58))
-        self.v_3d.set("3D", img3d)
-
-    def tile(self, img, meta, i):
-        x, y = (i % meta["cols"]) * meta["w"], (i // meta["cols"]) * meta["h"]
-        return img.copy(x, y, meta["w"], meta["h"])
+        self.v_3d.set("3D", QtGui.QImage(str(views / "3d.png")), sub="bone translucent")
 
     def focus(self, fdi):
-        d, P, X, A = self.d, self.d["pano"], self.d["xs"], self.d["ax"]
-        i = int(round(d["implant_arc"][str(fdi)] / X["step_mm"]))
-        j = int(d["implant_ax"][str(fdi)])
+        P = self.pano_meta
+        imp = P["implants"].get(str(fdi))
 
         def pano_ov(p, tf, s):
-            polys(p, tf, P["canal"], ("#F2C14E", 0.18), "#F2C14E")
-            polys(p, tf, P["implants"], ("#C9D1D9", 0.55), "#E4E7EA")
-            x = i * X["step_mm"] / P["px"]
-            pen = QtGui.QPen(QtGui.QColor(T.ACCENT), 1.5)
-            pen.setStyle(QtCore.Qt.DashLine)
-            p.setPen(pen)
-            p.drawLine(tf(x, 0), tf(x, P["h"]))
+            if imp:
+                pen = QtGui.QPen(QtGui.QColor(T.ACCENT), 1.2)
+                pen.setStyle(QtCore.Qt.DashLine)
+                p.setPen(pen)
+                x = imp["x_px"]
+                p.drawLine(tf(x, 0), tf(x, imp["platform_row_px"] - 25))
+                p.drawLine(tf(x, imp["apex_row_px"] + 25), tf(x, P["height_px"]))
+            scale_bar(p, tf, s, P["mm_per_px_x"], P["height_px"])
         self.v_pano.set("Panoramic", self.pano, pano_ov, "12 mm slab")
 
-        def xs_ov(p, tf, s):
-            sl = X["slices"][i]
-            polys(p, tf, sl["canal"], ("#F2C14E", 0.18), "#F2C14E")
-            polys(p, tf, sl["implants"], ("#C9D1D9", 0.55), "#E4E7EA")
-            scale_bar(p, tf, s, X["px"], X["h"])
-        self.v_xs.set(f"Cross-section  {fdi}", self.tile(self.xs, X, i), xs_ov, f"{i * X['step_mm']:.0f} mm along arch")
-
-        def ax_ov(p, tf, s):
-            sl = A["slices"][j]
-            polys(p, tf, sl["canal"], ("#F2C14E", 0.18), "#F2C14E")
-            polys(p, tf, sl["implants"], ("#C9D1D9", 0.55), "#E4E7EA")
-            scale_bar(p, tf, s, A["px"], A["h"])
-        self.v_ax.set(f"Axial  {fdi}", self.tile(self.ax, A, j), ax_ov, "platform level")
+        xs = QtGui.QImage(str(self.dir / f"xs_{fdi}.png"))
+        self.v_xs.set(f"Cross-section  {fdi}", xs,
+                      lambda p, tf, s: scale_bar(p, tf, s, 0.1, xs.height()),
+                      f"{imp['arc_mm']:.0f} mm along arch" if imp else "")
+        ax = QtGui.QImage(str(self.dir / f"axial_{fdi}.png"))
+        self.v_ax.set(f"Axial  {fdi}", ax, lambda p, tf, s: scale_bar(p, tf, s, 0.1, ax.height()),
+                      "4 mm below platform")
 
 
 def window(views: QtWidgets.QWidget, panel: QtWidgets.QWidget):
@@ -231,15 +224,15 @@ def window(views: QtWidgets.QWidget, panel: QtWidgets.QWidget):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--demo", type=Path, required=True, help="demo site folder: data.json, pano.jpg, xs.jpg, axial.jpg")
-    ap.add_argument("--shot3d", type=Path, default=Path("/nonexistent.png"), help="3D view screenshot (optional)")
+    ap.add_argument("--plan", type=Path, required=True, help="data.json with the planner's plan")
+    ap.add_argument("--views", type=Path, required=True, help="folder with the rendered view images")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
     app.setFont(QtGui.QFont("Inter", 10))
-    views = Views(args.demo, args.shot3d)
+    views = Views(args.views, args.plan)
     hooks = plan_hooks(views.d)
     hooks.on("site-selected", views.focus)
     ws = DentalWorkspace(cases=CASES, hooks=hooks, on_exit=lambda: None)

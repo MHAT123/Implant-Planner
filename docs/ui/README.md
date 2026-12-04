@@ -67,9 +67,13 @@ engine's own: `"mandibular canal"`, `"adjacent roots"`, `"nearest implant"`, `"b
 `tools/render_ui_screenshots.py` runs the **real workspace widget code** offscreen through
 PySide6 (a small shim stands in for Slicer's `qt` module). It was **not** rendered inside
 Slicer. The plan is the placement engine's real output for the public 3D Slicer sample CBCT
-(sites 36 and 46, Neodent GM Helix Ø5 × 11.5 mm), taken from the browser demo's `data.json`.
-The right-hand views stand in for the Slicer layout: panoramic, cross-section and axial images
-from the demo, redrawn with its canal and implant outlines, and a still of the demo's 3D view.
-They follow the selected site. The sample patient has all their teeth; 36 and 46 were removed
-in the segmentation only, so the teeth still show under the implants. Cases other than
-IP-0142 in the case list are placeholders.
+(sites 36 and 46, Neodent GM Helix 5.0 x 11.5 mm).
+
+The four views stand in for the Slicer layout. They were rendered from that CBCT and its
+DentalSegmentator labels by `tools/views/render_2d.py` (panoramic, cross-sections and axial at
+0.1 mm per pixel, trilinear sampling, canal and implant outlines drawn from the label volume
+and the plan) and `tools/views/render_3d.py` (VTK surface render: translucent bone, teeth,
+canal, the planner's implant STLs). They follow the selected site.
+
+The sample patient has all their teeth; 36 and 46 were removed in the segmentation only, so
+the implants overlap existing molars in the images. Cases other than IP-0142 are placeholders.
