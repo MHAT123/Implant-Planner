@@ -9,6 +9,7 @@ set(MODULE_PYTHON_SCRIPTS
   ${MODULE_NAME}Lib/xray_check.py
   ${MODULE_NAME}Lib/segmentation_check.py
   ${MODULE_NAME}Lib/pipeline.py
+  ${MODULE_NAME}Lib/models.py
   )
 
 set(MODULE_PYTHON_RESOURCES
