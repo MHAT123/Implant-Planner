@@ -58,7 +58,8 @@ def determinism(run_args: list[str], keep: str | None = None) -> dict:
     hashes, codes = [], []
     for name in ("run1", "run2"):
         out = base / name
-        codes.append(run_pipeline.main(run_args + ["-o", str(out)]))
+        # --no-cache: the second run must really recompute, not reuse the first run's segmentation.
+        codes.append(run_pipeline.main(run_args + ["--no-cache", "-q", "-o", str(out)]))
         hashes.append(tree_hashes(out))
     differ = sorted(k for k in set(hashes[0]) | set(hashes[1]) if hashes[0].get(k) != hashes[1].get(k))
     return {"identical": not differ and bool(hashes[0]), "files": len(hashes[0]), "differ": differ,
@@ -74,7 +75,7 @@ def dataset(cases_json: str, run_args: list[str], max_cases: int | None, out_dir
     rows = {}
     for case in [c for c in cases if c.get("labels")][: max_cases or None]:
         out = Path(out_dir) / case["case"]
-        code = run_pipeline.main(["--cbct", str(root / case["image"]), "--no-stl", "-o", str(out)] + run_args)
+        code = run_pipeline.main(["--cbct", str(root / case["image"]), "--no-stl", "--no-cache", "-o", str(out)] + run_args)
         seg = out / "segmentation.nrrd"
         rows[case["case"]] = {"exit": code, "metrics": accuracy(str(seg), str(root / case["labels"]),
                                                                case.get("label_map")) if seg.exists() else None}
