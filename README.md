@@ -4,6 +4,38 @@ A personal CBCT viewer and implant planner built on [3D Slicer](https://www.slic
 Not a medical device and not CE-marked: every result must be reviewed by the clinician,
 and surgical plans should be cross-checked in cleared planning software.
 
+## Quick start: one click from scan to guide
+
+1. Install once: download this repository, then run `python install.py` (Windows, macOS or Linux,
+   Python 3.10+). It sets up the planner and the AI, downloads the model, puts an
+   **Implant Planner** launcher on the Desktop and, if 3D Slicer is installed, adds the module to it.
+2. Put the case in one folder: the CBCT DICOM files (any sub-folder), and optionally the intraoral
+   scans (STL; "upper"/"lower" in the file name helps, otherwise the jaw is found by fitting) and an X-ray.
+3. Double-click **Implant Planner** and choose the folder (on Windows you can drop the folder onto it).
+   Or in Slicer: **Modules > Dental > Implant Planner > Open clinical workspace**, choose (or drop) the
+   case folder and press **Run automatic plan**.
+
+You get, in `<case folder> plan` next to the case: the input checks, the segmentation and 3D models,
+the scan aligned to the CBCT, the implant sites, the Neodent GM Helix plan with every margin, a
+surgical guide per jaw (when a scan of that jaw is given), and **REPORT.html**, a one-page summary
+that says in plain words what is ready and what to check. Command line, same result:
+
+```
+python tools/run_pipeline.py "D:\Scans\Patient 12"
+```
+
+- **Re-runs are fast**: the AI segmentation (minutes on a GPU, up to an hour on CPU) is cached by the
+  fingerprints of the scan, the model and the settings, so a re-run of the same scan takes about 40 s.
+  A changed scan or model is always segmented again; `--no-cache` forces it.
+- **Implant sites**: found automatically once the site-detection module is installed; until then,
+  and to override a site, give `--site FDI:x,y,z` (DICOM mm, any point over the gap), or in the
+  workspace type it in the Sites box or use **Add at crosshair**.
+- **Progress and stopping**: each step is shown as it runs; Stop ends the run cleanly and the report
+  says what was finished. Problems are explained in plain words; technical detail goes to
+  `run_debug.log`.
+- **Deterministic**: the same input gives byte-identical output folders (tested). `--device cpu`
+  gives the same AI result on every computer; a GPU (the default when present) is faster.
+
 ## What stage 1 does
 
 Press **Run** and the module:

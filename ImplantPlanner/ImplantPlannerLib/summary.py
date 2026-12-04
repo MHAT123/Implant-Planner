@@ -63,7 +63,11 @@ def verdict(report: dict) -> dict:
     if guides:
         parts.append(", ".join(f"{j} guide {'OK to print' if g['ok_to_print'] else 'NOT OK to print'}"
                                for j, g in sorted(guides.items())))
-    state = "review" if (problems or seg_warn or (implants and n_ok < len(implants))) else "ready"
+    state = "review" if (problems or seg_warn or not implants or n_ok < len(implants)) else "ready"
+    if not implants:
+        sites_state, _, why = _stage(report, "implant_sites")
+        if sites_state == "skipped":
+            parts[-1] += f" ({why})"
     lead = "Ready for your review" if state == "ready" else "Done, with points to check"
     return {"state": state, "headline": f"{lead}: {'; '.join(parts)}."}
 

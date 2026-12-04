@@ -172,7 +172,14 @@ class ImportPanel(qt.QWidget):
         super().__init__()
         self.shell = shell
         lay = vbox(self, (16, 16, 16, 16), 8)
-        lay.addWidget(label("INPUTS", "caption"))
+        top = hbox(spacing=8)
+        top.addWidget(label("INPUTS", "caption"), 1)
+        folder = button("Choose case folder", "quiet")
+        folder.setToolTip("One folder with the CBCT (DICOM, any sub-folder), scans (STL) and X-ray: everything is "
+                          "found automatically. You can also drop the folder onto this panel.")
+        folder.clicked.connect(lambda: shell.choose_case_folder())
+        top.addWidget(folder)
+        lay.addLayout(top)
         self.rows = {}
         for key, title, kind, required in self.ROWS:
             row = qt.QFrame()
@@ -197,13 +204,33 @@ class ImportPanel(qt.QWidget):
             lay.addWidget(row)
             self.rows[key] = (detail, mark)
 
+        # Manual implant sites: used until automatic site detection is installed, and to
+        # add or replace a site. "FDI:x,y,z" in DICOM (LPS) mm, separated by spaces.
+        srow = qt.QFrame()
+        srow.setProperty("role", "row")
+        sl_ = hbox(srow, (12, 8, 12, 8), 8)
+        sl_.addWidget(label("Sites", "title"))
+        self.sites_edit = qt.QLineEdit()
+        self.sites_edit.setPlaceholderText("automatic, or e.g. 36:113,72.5,43.5")
+        self.sites_edit.setToolTip("Implant sites as FDI:x,y,z in DICOM patient mm. Leave empty to find missing "
+                                   "teeth automatically (when site detection is installed). A site given here "
+                                   "replaces a detected site with the same number.")
+        self.sites_edit.editingFinished.connect(lambda: shell.set_sites(self.sites_edit.text if not callable(self.sites_edit.text) else self.sites_edit.text()))
+        sl_.addWidget(self.sites_edit, 1)
+        here = button("Add at crosshair", "quiet")
+        here.setToolTip("Hold Shift and move the mouse over the gap in a slice view, then click here and type the tooth number.")
+        here.clicked.connect(lambda: shell.add_site_at_crosshair())
+        sl_.addWidget(here)
+        lay.addWidget(srow)
+
         lay.addSpacing(8)
         lay.addWidget(label("AUTOMATIC STEPS", "caption"))
         steps = qt.QWidget()
         sl = vbox(steps, (0, 0, 0, 0), 6)
         self.stage_marks = {}
         for key, text in (("check", "Check every input"), ("segment", "Segment jaws, teeth and canals"),
-                          ("register", "Align scans to the CBCT"), ("plan", "Find sites and plan implants")):
+                          ("register", "Align scans to the CBCT"), ("plan", "Find sites and plan implants"),
+                          ("guide", "Design the guide and write the report")):
             r = hbox(spacing=8)
             m = StatusMark("unmeasured", "")
             r.addWidget(m)
@@ -213,17 +240,23 @@ class ImportPanel(qt.QWidget):
         lay.addWidget(steps)
         self.progress = qt.QProgressBar()
         self.progress.setTextVisible(False)
-        self.progress.setRange(0, 4)
+        self.progress.setRange(0, 100)
         self.progress.setValue(0)
         lay.addWidget(self.progress)
+        self.status_line = label("", "label")
+        self.status_line.setWordWrap(True)
+        lay.addWidget(self.status_line)
         lay.addStretch(1)
-        run = button("Run automatic plan", "primary")
-        run.clicked.connect(lambda: shell.run_automatic())
-        lay.addWidget(run)
-        lay.addWidget(label("Same input, same plan: every step is deterministic and logged with file fingerprints.", "hint"))
+        self.run_btn = button("Run automatic plan", "primary")
+        self.run_btn.setToolTip("Checks, segmentation, scan alignment, sites, implants, guide and report in one go")
+        self.run_btn.clicked.connect(lambda: shell.run_automatic())
+        lay.addWidget(self.run_btn)
+        lay.addWidget(label("Same input, same plan: every step is deterministic and logged with file fingerprints. "
+                            "A scan segmented before is reused, so a re-run takes seconds.", "hint"))
 
     def show_case(self, case: CaseSummary, findings: dict):
         """findings: key -> (status, text) from the import checks."""
+        self.sites_edit.setText(" ".join(case.inputs.get("sites", [])))
         for key, (detail, mark) in self.rows.items():
             path = case.inputs.get(key, "")
             status, text = findings.get(key, ("unmeasured", "Not added" if not path else path))
@@ -236,7 +269,37 @@ class ImportPanel(qt.QWidget):
             st = done.get(key, "unmeasured")
             m.setStatus(st, "")
             n += st != "unmeasured"
-        self.progress.setValue(n)
+        self.progress.setValue(int(100 * n / max(len(self.stage_marks), 1)))
+
+    def set_running(self, running: bool):
+        self.run_btn.setText("Stop" if running else "Run automatic plan")
+        if running:
+            self.progress.setValue(0)
+            for m in self.stage_marks.values():
+                m.setStatus("unmeasured", "")
+
+    def show_progress(self, ev: dict):
+        """One progress event from the run (see headless.Progress)."""
+        from .providers import PANEL_STATUS, PANEL_STEP
+
+        key = PANEL_STEP.get(ev.get("step"), ev.get("step"))
+        mark = self.stage_marks.get(key)
+        state = ev.get("state")
+        if mark is not None and state in PANEL_STATUS:
+            # a row covers several steps: never turn a warning back to clear
+            order = ["violation", "caution", "safe", "unmeasured"]
+            new = PANEL_STATUS[state]
+            cur = getattr(mark, "_ip_status", "unmeasured")
+            if cur != "unmeasured" and order.index(cur) < order.index(new):
+                new = cur
+            mark._ip_status = new
+            mark.setStatus(new, "")
+        self.progress.setValue(int(100 * float(ev.get("fraction", 0.0))))
+        text = ev.get("title", "")
+        if state == "running":
+            self.status_line.setText(f"{text}...")
+        elif ev.get("message") and state in ("warning", "failed"):
+            self.status_line.setText(f"{text}: {ev['message']}")
 
 
 class ReviewPanel(qt.QWidget):
@@ -513,6 +576,8 @@ class DentalWorkspace(qt.QFrame):
         self.on_exit = on_exit
         self.setObjectName("DentalWorkspace")
         self.setStyleSheet(T.stylesheet())
+        self.setAcceptDrops(True)  # drop a case folder anywhere on the workspace
+        self.last_verdict = {}
         self.hooks = hooks
         self.margins = T.load_margins()
         self.cases = list(cases or [])
@@ -653,14 +718,171 @@ class DentalWorkspace(qt.QFrame):
             self.case.inputs[key] = path
             self._refresh_step()
 
-    def run_automatic(self):
-        """Stage 1 owns the run; it registers itself as the 'import_checks' and 'plan' providers."""
-        try:
-            self.plan = list(self.hooks.call("plan", self.case))
-        except NotProvided:
-            qt.QMessageBox.information(self, "Planning", "The planning module is not installed yet.")
+    def choose_case_folder(self, path=None):
+        """One folder in: CBCT, scans and X-ray are found inside it (casefiles.discover)."""
+        if self.case is None:
+            self.new_case()
+        if not path:
+            path = qt.QFileDialog.getExistingDirectory(self, "Choose the case folder (CBCT, scans, X-ray)")
+        if not path:
             return
+        from ..casefiles import discover, guess_jaw
+
+        found = discover(path)
+        for key in ("cbct", "upper", "lower", "xray", "scans", "labels"):
+            self.case.inputs.pop(key, None)
+        self.case.inputs["folder"] = path
+        if found.cbct:
+            self.case.inputs["cbct"] = found.cbct
+        if found.labels:
+            self.case.inputs["labels"] = found.labels
+        if found.xray:
+            self.case.inputs["xray"] = found.xray
+        others = []
+        for s in found.scans:
+            jaw = guess_jaw(s)
+            if jaw and jaw not in self.case.inputs:
+                self.case.inputs[jaw] = s
+            else:
+                others.append(s)
+        if others:
+            self.case.inputs["scans"] = others
+        import os
+
+        if found.cbct and not self.case.patient:
+            self.case.patient = os.path.basename(os.path.normpath(path))
+            self.case_title.setText(f"{self.case.case_id}  ·  {self.case.patient}")
+        notes = list(found.notes)
+        if others:
+            notes.append("Scan " + ", ".join(os.path.basename(s) for s in others)
+                         + ": the jaw is found automatically when aligning.")
+        self.go("import")
+        p = self.panels["import"]
+        if isinstance(p, ImportPanel):
+            p.status_line.setText(" ".join(notes))
+
+    def set_sites(self, text):
+        if self.case is None:
+            return
+        from ..headless_stages import parse_site
+
+        items = [t for t in str(text).replace(";", " ").split() if t]
+        good, bad = [], []
+        for t in items:
+            try:
+                parse_site(t)
+                good.append(t)
+            except ValueError as exc:
+                bad.append(str(exc))
+        self.case.inputs["sites"] = good
+        if bad:
+            qt.QMessageBox.warning(self, "Sites", "\n".join(bad))
+
+    def add_site_at_crosshair(self):
+        if self.case is None:
+            return
+        try:
+            from .scene import crosshair_lps
+
+            lps = crosshair_lps()
+        except Exception:
+            qt.QMessageBox.information(self, "Sites", "The crosshair is only available inside 3D Slicer, after the "
+                                       "CBCT is shown (run once, or load it).")
+            return
+        got = qt.QInputDialog.getInt(self, "Implant site", "Tooth number (FDI) at the crosshair:", 36, 11, 48)
+        fdi, ok = got if isinstance(got, tuple) else (got, True)  # PySide returns (value, ok); PythonQt the value
+        if not ok:
+            return
+        sites = [t for t in self.case.inputs.get("sites", []) if not t.startswith(f"{fdi}:")]
+        sites.append(f"{fdi}:{lps[0]:.1f},{lps[1]:.1f},{lps[2]:.1f}")
+        self.set_sites(" ".join(sorted(sites)))
+        self._refresh_step()
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        urls = event.mimeData().urls()
+        if urls:
+            import os
+
+            path = urls[0].toLocalFile()
+            self.choose_case_folder(path if os.path.isdir(path) else os.path.dirname(path))
+
+    def run_automatic(self):
+        """The whole case in one go through the 'run_case' provider, with live progress."""
+        if self.case is None:
+            return
+        if getattr(self, "_running", False):
+            self._stop_requested = True
+            return
+        if not self.hooks.has("run_case"):
+            try:
+                self.plan = list(self.hooks.call("plan", self.case))
+            except NotProvided:
+                qt.QMessageBox.information(self, "Planning", "The planning module is not installed yet.")
+                return
+            self.hooks.emit("plan-changed", self.plan)
+            self.go("review")
+            return
+        if not (self.case.inputs.get("cbct") or self.case.inputs.get("folder")):
+            qt.QMessageBox.information(self, "Import", "Choose the CBCT first, or a case folder that holds it.")
+            return
+        panel = self.panels["import"]
+        has_panel = isinstance(panel, ImportPanel)
+        self._running, self._stop_requested = True, False
+        if has_panel:
+            panel.set_running(True)
+
+        def progress(ev):
+            if has_panel:
+                panel.show_progress(ev)
+            qt.QApplication.processEvents()
+
+        def cancel():
+            qt.QApplication.processEvents()
+            return self._stop_requested
+
+        def log(text):
+            if has_panel and text and not text.startswith("  "):
+                panel.status_line.setText(str(text))
+            qt.QApplication.processEvents()
+
+        qt.QApplication.setOverrideCursor(qt.Qt.BusyCursor)
+        try:
+            verdict = self.hooks.call("run_case", self.case, progress=progress, cancel=cancel, log=log)
+        except Exception as exc:
+            from ..friendly import explain
+
+            qt.QApplication.restoreOverrideCursor()
+            qt.QMessageBox.warning(self, "Automatic plan", explain(exc))
+            return
+        finally:
+            self._running = False
+            if has_panel:
+                panel.set_running(False)
+        qt.QApplication.restoreOverrideCursor()
+        self.last_verdict = verdict
+        if has_panel:
+            panel.status_line.setText(verdict.get("headline", ""))
+        self.plan = list(self.hooks.call("plan", self.case)) if self.hooks.has("plan") else []
+        self.history = []
+        self.selected_fdi = None
+        self.case_mark.setStatus(self.case.status, T.STATUS_WORD.get(self.case.status, "") if self.case.sites else "")
+        self.case_mark.setVisible(bool(self.case.sites))
+        self.case_meta.setText("  ·  ".join(x for x in (self.case.scan, self.case.scan_date) if x))
         self.hooks.emit("plan-changed", self.plan)
+        if verdict.get("state") == "stopped" or not self.plan:
+            box = qt.QMessageBox(self)
+            box.setWindowTitle("Automatic plan")
+            box.setText(verdict.get("headline", "Finished."))
+            open_btn = box.addButton("Open report", qt.QMessageBox.ActionRole) if verdict.get("report") else None
+            box.addButton(qt.QMessageBox.Ok)
+            box.exec() if hasattr(box, "exec") else box.exec_()
+            if open_btn is not None and box.clickedButton() == open_btn:
+                qt.QDesktopServices.openUrl(qt.QUrl.fromLocalFile(verdict["report"]))
+            return
         self.go("review")
 
     # sites ------------------------------------------------------------------
@@ -684,7 +906,13 @@ class DentalWorkspace(qt.QFrame):
         if not self.hooks.has("adjust") or self.selected_fdi is None:
             return
         before = self._implant(self.selected_fdi)
-        after = self.hooks.call("adjust", self.case, self.selected_fdi, move)
+        try:
+            after = self.hooks.call("adjust", self.case, self.selected_fdi, move)
+        except Exception as exc:
+            from ..friendly import explain
+
+            qt.QMessageBox.warning(self, "Adjust", explain(exc))
+            return
         self.history.append(before)
         self.plan = [after if i.site_fdi == after.site_fdi else i for i in self.plan]
         self.hooks.emit("plan-changed", self.plan)
@@ -712,7 +940,22 @@ class DentalWorkspace(qt.QFrame):
         if not self.hooks.has("guide_export"):
             qt.QMessageBox.information(self, "Guide", "The surgical guide module is not installed yet.")
             return
-        out = qt.QFileDialog.getExistingDirectory(self, "Export to folder")
-        if out:
-            files = self.hooks.call("guide_export", self.case, self.plan, out)
-            self.hooks.emit("guide-exported", files)
+        start = self.case.inputs.get("output", "") if self.case else ""
+        out = qt.QFileDialog.getExistingDirectory(self, "Export to folder", start)
+        if not out:
+            return
+        qt.QApplication.setOverrideCursor(qt.Qt.BusyCursor)
+        try:
+            result = self.hooks.call("guide_export", self.case, self.plan, out)
+        except Exception as exc:
+            from ..friendly import explain
+
+            qt.QApplication.restoreOverrideCursor()
+            qt.QMessageBox.warning(self, "Guide", explain(exc))
+            return
+        qt.QApplication.restoreOverrideCursor()
+        files = result.get("files", []) if isinstance(result, dict) else list(result)
+        self.hooks.emit("guide-exported", files)
+        if isinstance(result, dict):
+            show = qt.QMessageBox.information if result.get("ok") else qt.QMessageBox.warning
+            show(self, "Guide", f"{result.get('message', '')}\n\nSaved {len(files)} files to {out}.")

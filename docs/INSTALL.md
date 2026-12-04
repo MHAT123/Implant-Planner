@@ -1,5 +1,17 @@
 # Installing and checking the Implant Planner on your computer
 
+**Fastest:** install Python 3.10+ (<https://www.python.org/downloads/>, on Windows tick
+"Add python.exe to PATH"), download this repository, open a terminal in it and run
+
+```
+python install.py
+```
+
+It installs everything (planner, AI runtime with the NVIDIA build when a GPU is present, the AI
+model), adds an **Implant Planner** launcher to the Desktop, sets up 3D Slicer if it is installed,
+and finishes with a self-check. Run it again at any time; finished steps are skipped. Options:
+`--no-ai`, `--cpu`, `--no-slicer`, `--slicer PATH`. The manual steps below do the same by hand.
+
 Two ways to use it. Most people only need part A.
 
 ## A. The planner inside 3D Slicer (point and click)

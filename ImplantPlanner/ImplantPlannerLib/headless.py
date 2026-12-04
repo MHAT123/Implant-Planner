@@ -76,6 +76,9 @@ class HeadlessResult:
     labels: Any = None  # the label map used (numpy), for the workspace; not written to the report
     geometry: Any = None
     image: Any = None
+    sites: list = field(default_factory=list)  # ToothSite objects used for planning
+    plans: list = field(default_factory=list)  # PlannedImplant objects
+    aligned_scans: dict = field(default_factory=dict)  # jaw -> aligned STL path
 
     @property
     def ok(self) -> bool:
@@ -532,8 +535,14 @@ def _run(inputs: HeadlessInputs, res: HeadlessResult, out: Path, log, prog: Prog
                 "inputs": inputs,
                 "log": log,
             }
-            res.stages = run_stages(ctx, log, prog)
-            debug.extend(ctx.get("debug", []))
+            try:
+                res.stages = run_stages(ctx, log, prog)
+            finally:
+                res.stages = ctx.get("results", res.stages)
+                res.sites = list(ctx.get("sites") or [])
+                res.plans = list(ctx.get("plans") or [])
+                res.aligned_scans = dict(ctx.get("aligned_scans") or {})
+                debug.extend(ctx.get("debug", []))
     elif res.ok is False and "segment" not in prog.states:
         prog("segment", "skipped")
 

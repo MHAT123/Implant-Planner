@@ -300,9 +300,13 @@ def plan_site(site: ToothSite, labels: np.ndarray, geometry: VolumeGeometry, lib
 
     if best is None:
         if near_miss is None:
+            cap = min(dmax, gap_cap)
+            why = (f"No GM Helix size up to {cap:.2f} mm wide and 8-16 mm long fits this site."
+                   if cap > 0 else
+                   f"The space between the neighbouring teeth is only {site.gap_mesiodistal_mm:.1f} mm at crown level: "
+                   f"is tooth {site.fdi} still there, or is the site point on the wrong tooth?")
             return PlannedImplant(site.fdi, library[0], tuple(site.crest_lps), tuple(site.crest_lps), "not-possible",
-                                  {}, findings + [Finding("ERROR", "NO_SIZE", "No library implant fits this gap.")],
-                                  f"No GM Helix size up to {min(dmax, gap_cap):.2f} mm wide and 8-16 mm long fits this site.")
+                                  {}, findings + [Finding("ERROR", "NO_SIZE", "No library implant fits this gap.")], why)
         short, spec, cand, cl = near_miss
         failing = sorted(k for k in cl if cl[k] < limits[k])
         findings.append(Finding("ERROR", "NO_SAFE_POSITION",

@@ -24,11 +24,15 @@ def add_workspace_toggle(module_widget):
             w.show()
         open_btn.show()
 
+    # Connect the workspace to the real planner (same pipeline as tools/run_pipeline.py).
+    from .providers import install
+
+    module_widget.planner = install()
     workspace = DentalWorkspace(on_exit=leave)
     workspace.hide()
     layout.insertWidget(0, workspace, 1)
 
-    open_btn = qt.QPushButton("Open clinical workspace")
+    open_btn = qt.QPushButton("Open clinical workspace (one-click plan)")
     open_btn.toolTip = "Case list, automatic plan review, adjustment and guide export in a dental layout"
 
     def enter():
