@@ -90,6 +90,11 @@ class ImplantPlannerWidget(ScriptedLoadableModuleWidget):
 
         self.pipeline = Pipeline(log=self.log, done=self.onDone)
 
+        # Clinical workspace (ImplantPlannerLib/ui): one button switches to it.
+        from ImplantPlannerLib.ui.integration import add_workspace_toggle
+
+        add_workspace_toggle(self)
+
     def _fileEdit(self, nameFilter, key):
         import ctk
 
