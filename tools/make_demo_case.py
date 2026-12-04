@@ -28,14 +28,22 @@ from ImplantPlannerLib.models import VolumeGeometry  # noqa: E402
 from ImplantPlannerLib.registration import rigid_matrix, rotation_about, transform_points  # noqa: E402
 
 
-def scan_surface(lab: np.ndarray, geom: VolumeGeometry) -> tuple[np.ndarray, np.ndarray]:
-    """Occlusal-facing surface of lower crowns plus 3 mm of crest, in LPS mm."""
+def scan_surface(lab: np.ndarray, geom: VolumeGeometry, gaps_lps=()) -> tuple[np.ndarray, np.ndarray]:
+    """Occlusal-facing surface of lower crowns plus the upper crest, in LPS mm. Over each
+    healed gap the surface reaches down to the crest, as the gum does on a real scan."""
     teeth = lab == 4
     near = ndimage.binary_dilation(teeth.max(0), iterations=12)[None]
     zs = np.nonzero(teeth.any(axis=(1, 2)))[0]
     top = int(zs.max())
     m = ndimage.binary_closing(teeth | (lab == 2), iterations=1) & near
-    m[: top - 22] = False  # crowns and upper crest only (about 11 mm at 0.5 mm voxels)
+    keep = np.zeros(lab.shape, bool)
+    keep[top - 22:] = True  # crowns and upper crest (about 11 mm at 0.5 mm voxels)
+    yy, xx = np.indices(lab.shape[1:])
+    for g in gaps_lps:  # 8 mm around each gap: down to 17 mm below the crown tops
+        i, j, _ = geom.lps_to_ijk(g)
+        disk = (xx - i) ** 2 + (yy - j) ** 2 <= (8.0 / geom.spacing[0]) ** 2
+        keep[top - 34:top - 22] |= disk[None]
+    m &= keep
     f = ndimage.gaussian_filter(m.astype(np.float32), 0.7)
     v, faces, _, _ = measure.marching_cubes(f, 0.5)
     lps = geom.ijk_to_lps(v[:, ::-1])
@@ -68,7 +76,7 @@ def main(cbct, labels, out):
     else:  # e.g. the .gipl.gz Slicer sample: convert, so the file name matches its format
         sitk.WriteImage(sitk.ReadImage(str(cbct)), str(out / "cbct.nii.gz"), True)
 
-    verts, faces = scan_surface(lab, geom)
+    verts, faces = scan_surface(lab, geom, [tuple(v) for v in truth['sites'].values()])
     centre = verts.mean(0)
     r = rotation_about(2, 12.0) @ rotation_about(0, -6.0)
     m = rigid_matrix(r, centre - r @ centre + np.array([4.0, -3.0, 2.5]))

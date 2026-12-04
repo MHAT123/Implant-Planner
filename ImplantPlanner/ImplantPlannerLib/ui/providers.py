@@ -211,7 +211,7 @@ class WorkspaceBackend:
         from .. import guide as G
         from .. import placement as P
         from ..friendly import PlannerError
-        from ..headless_stages import jaw_of
+        from ..headless_stages import _plan_within_scan, jaw_of
 
         res = self._result(case)
         out = Path(out_dir)
@@ -227,8 +227,17 @@ class WorkspaceBackend:
                 continue
             plan_path = out / f"plan_{jaw}.json"
             P.save_plan(plan_path, [p for p in plan if jaw_of(p.site_fdi) == jaw], jaw)
-            rep = G.run(res.aligned_scans[jaw], plan_path, out / jaw)
-            files += [str(plan_path), str(out / jaw / "surgical_guide.stl"), str(out / jaw / "guide_report.txt")]
+            files.append(str(plan_path))
+            # Same rule as the automatic run: a partial scan gets sleeves only where it reaches.
+            guide_plan, outside = _plan_within_scan(G, res.aligned_scans[jaw], plan_path, out / jaw)
+            for fdi, why in outside:
+                lines.append(f"Site {fdi} is outside the {jaw} scan ({why}): no sleeve for it.")
+                all_ok = False
+            if guide_plan is None:
+                lines.append(f"No {jaw} guide: the scan does not reach any planned implant.")
+                continue
+            rep = G.run(res.aligned_scans[jaw], guide_plan, out / jaw)
+            files += [str(out / jaw / "surgical_guide.stl"), str(out / jaw / "guide_report.txt")]
             ok = rep["ok_to_print"]
             all_ok &= ok
             lines.append(f"{jaw.capitalize()} guide: {'OK to print' if ok else 'DO NOT PRINT, see guide_report.txt'}.")
