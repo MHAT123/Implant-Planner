@@ -10,6 +10,9 @@ set(MODULE_PYTHON_SCRIPTS
   ${MODULE_NAME}Lib/segmentation_check.py
   ${MODULE_NAME}Lib/pipeline.py
   ${MODULE_NAME}Lib/models.py
+  ${MODULE_NAME}Lib/arch.py
+  ${MODULE_NAME}Lib/reformat.py
+  ${MODULE_NAME}Lib/measure.py
   )
 
 set(MODULE_PYTHON_RESOURCES
@@ -20,5 +23,11 @@ slicerMacroBuildScriptedModule(
   NAME ${MODULE_NAME}
   SCRIPTS ${MODULE_PYTHON_SCRIPTS}
   RESOURCES ${MODULE_PYTHON_RESOURCES}
+  WITH_GENERIC_TESTS
+  )
+
+slicerMacroBuildScriptedModule(
+  NAME ImplantPlannerViewer
+  SCRIPTS ImplantPlannerViewer.py
   WITH_GENERIC_TESTS
   )
