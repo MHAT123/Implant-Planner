@@ -124,9 +124,9 @@ class CasesPanel(qt.QWidget):
         hh = self.table.horizontalHeader()
         hh.setStretchLastSection(True)
         hh.setDefaultAlignment(qt.Qt.AlignLeft | qt.Qt.AlignVCenter)
-        self.table.setColumnWidth(0, 116)
-        self.table.setColumnWidth(1, 100)
-        self.table.setColumnWidth(2, 76)
+        self.table.setColumnWidth(0, 104)
+        self.table.setColumnWidth(1, 96)
+        self.table.setColumnWidth(2, 96)
         self.table.cellClicked.connect(lambda r, c: shell.open_case(self._rows[r]))
         lay.addWidget(self.table, 1)
         lay.addWidget(label("Click a case to open it where you left off.", "hint"))
@@ -144,7 +144,9 @@ class CasesPanel(qt.QWidget):
             l.addWidget(label(c.patient, "hint"))
             self.table.setCellWidget(r, 0, cell)
             self.table.setCellWidget(r, 1, self._wrap(label(c.scan_date or "-", "body")))
-            sites = " ".join(str(s) for s in c.sites) if c.sites else "-"
+            sites = " ".join(str(s) for s in c.sites[:3]) if c.sites else "-"
+            if len(c.sites) > 3:
+                sites += f" +{len(c.sites) - 3}"
             self.table.setCellWidget(r, 2, self._wrap(label(sites, "body")))
             word = {"import": "Not planned", "review": "To review", "adjust": "In progress",
                     "guide": "Guide ready"}.get(c.stage, c.stage)
