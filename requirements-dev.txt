@@ -1,4 +1,8 @@
 numpy
+scipy
 pydicom>=3
 SimpleITK
 pytest
+pillow
+scikit-image
+trimesh

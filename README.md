@@ -28,6 +28,28 @@ Press **Run** and the module:
 Approved safety margins for the later planning stages are in
 [`ImplantPlanner/Resources/safety_margins.json`](ImplantPlanner/Resources/safety_margins.json).
 
+## Viewer (module "Implant Planner Viewer")
+
+Open **Modules > Dental > Implant Planner Viewer**, pick the CBCT and (optionally) the
+DentalSegmentator segmentation, choose the jaw and press **Detect arch**. Then:
+
+- **MPR**: axial, coronal and sagittal views with the segmentation outlines.
+- **Panoramic**: a curved reformat along the detected arch (slab thickness and mean/MIP
+  adjustable), with the mandibular canal drawn on top in yellow. Patient's right is on the
+  left of the screen, as on an OPG. Distances are true mm vertically and along the arch at
+  the arch line.
+- **Cross-sections**: a slider moves along the arch; the cross-section view is the real CBCT
+  re-sliced perpendicular to the arch (lingual on the left, buccal on the right), so the
+  canal outline and every measurement there are native and in true mm.
+- **Measure**: Distance and Angle tools, plus **Nearest canal distance** from the last
+  placed point.
+
+How the arch is found (deterministic, no AI): it uses the teeth labels of the chosen jaw
+(or the jaw bone if the arch has no teeth, or, with no segmentation, the densest 0.2% of
+the scan). From a point inside the U it takes the median distance to that tissue every
+2 degrees, smooths it with fixed windows and trims the ends to the last tooth.
+Code: `ImplantPlannerLib/arch.py`, `reformat.py`, `measure.py`.
+
 ## Install (Windows, macOS or Linux)
 
 1. Install **3D Slicer 5.8 or newer** from <https://download.slicer.org>.
@@ -50,7 +72,41 @@ pip install -r requirements-dev.txt
 python -m pytest -q tests
 ```
 
-They run on Windows, macOS and Linux in GitHub Actions on every push.
+They run on Windows, macOS and Linux in GitHub Actions on every push. The viewer tests use
+synthetic phantoms with a known arch and canal; four more run on the public 3D Slicer
+"PreDentalSurgery" CBCT with its DentalSegmentator labels when
+`IMPLANT_TEST_DATA` points at a folder holding `pre_cbct.nii.gz` and `pre_labels.nii.gz`
+(they are skipped otherwise).
+
+## Surgical guide (tooth-supported)
+
+`ImplantPlanner/ImplantPlannerLib/guide.py` designs a tooth-supported guide from an intraoral
+scan (STL, in the same LPS mm frame as the CBCT) and a guide plan JSON:
+
+```
+cd ImplantPlanner
+python -m ImplantPlannerLib.guide scan.stl plan.json out/
+```
+
+It writes `out/surgical_guide.stl` (closed, consistently wound binary STL) and
+`out/guide_report.txt` / `.json` (sleeves, H9/H11 offset per implant, checks, findings,
+SHA-256 of inputs and output). The plan JSON format is documented on `GuidePlan` in
+`guide.py`; implants use `PlannedImplant` from `models.py`.
+
+How it works: undercuts are blocked out along the path of insertion, the guide is a shell
+`intaglio_offset_mm` (0.10) to `+ shell_thickness_mm` (2.5) away from the teeth, covering the
+top `cover_depth_mm` (5) of the crowns, with a sleeve housing and bore per implant and
+inspection windows over cusp tips. All settings are in
+[`Resources/guide_sleeves.json`](ImplantPlanner/Resources/guide_sleeves.json).
+
+Sleeves: Neodent GM NGS narrow (125.135), regular (125.136) and wide (125.137), 4 mm high,
+H9 or H11 (sleeve top 9 or 11 mm above the implant platform). The lowest offset whose sleeve
+clears the teeth and gum is chosen. The regular sleeve's body
+diameter (5.1 mm) comes from the Neodent GM guided manual (the older US manual says 5.0 mm,
+the shop page an impossible 6.9 mm), so check the fit on the first printed guide.
+
+Test on the public scan: `python scripts/make_guide_test_case.py Example_02.stl face_labels.npy case/`
+(scan from github.com/Tai-Hsien/Mesh_Labeler), then `IMPLANT_GUIDE_CASE=case python -m pytest tests/test_guide.py`.
 
 ## Roadmap
 
@@ -60,3 +116,34 @@ They run on Windows, macOS and Linux in GitHub Actions on every push.
 4. Rule-based implant planning with the Neodent GM Helix library, safety checks and PDF report
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the licences of the components used.
+
+## Intraoral scan to CBCT alignment and 2D X-rays (stage 2 part)
+
+**Scan alignment** (`ImplantPlannerLib/registration.py`, Slicer glue in `registration_slicer.py`):
+the STL is aligned to the exposed tooth surface of the CBCT segmentation (tooth voxel faces
+touching background; roots in bone are ignored). A fixed list of 28 starting poses (principal
+axes, 4 sign choices, plus or minus 20 degrees about each axis) is refined with trimmed ICP, so
+the same files always give the same transform. The result is **refused** (ERROR, no aligned STL
+written) when the fit error is above 0.5 mm RMS, under 25 % of the scan matches, the scan covers
+under 50 % of the CBCT crown surface, or two different poses fit almost equally well. Outputs go
+to `output/registration/`: the report (JSON and text, with the 4x4 matrix) and, if accepted, the
+scan moved into CBCT LPS coordinates.
+
+Tested on the 3D Slicer "PreDentalSurgery" sample CBCT (0.5 mm) with its DentalSegmentator labels:
+a simulated scan (smooth surface of the segmented crowns, plus a fake gum strip, 0.05 mm noise,
+moved by a known transform including 180 degree flips) is recovered with every point within
+0.04 mm of its true position, both jaws. An upper scan against the lower jaw is refused.
+**Limits:** no real paired intraoral scan + CBCT was available (public dental datasets are not
+reachable from the build machine), so real-scan accuracy is untested. A half-arch (quadrant)
+scan is currently refused as "low coverage" rather than aligned. Heavy metal artefacts will
+degrade the CBCT tooth surface.
+
+**2D X-rays** (`ImplantPlannerLib/xray_import.py`, display in `xray_display.py`): DICOM and
+PNG/JPEG/TIFF periapicals and panoramics are loaded as greyscale (MONOCHROME1 inverted). The
+pixel size comes from DICOM `PixelSpacing`, or `ImagerPixelSpacing` corrected by the stated
+magnification; otherwise measuring is disabled until you calibrate by marking two points of a
+known length (for example a known implant). Calibration is refused for points under 20 px apart
+or an implausible pixel size; panoramics warn that magnification varies across the image. The
+X-ray is shown in its own view beside the CBCT's three slice views. Tested on synthetic DICOM
+and image files and on public computed-radiography images shipped with pydicom; the Slicer
+display has not been run yet.
