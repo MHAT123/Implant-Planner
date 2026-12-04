@@ -3,7 +3,7 @@
 Writes to out_dir:
   dentition.json      every tooth (FDI), gap and candidate site, machine-readable
   sites_report.txt    the same in plain words
-  sites_overview.png  axial view of the teeth coloured by tooth with FDI numbers,
+  sites_overview.png  (needs matplotlib) axial view of the teeth coloured by tooth with FDI numbers,
                       proposed sites (green, selected) and other candidates (orange)
 
 --extract 36,46 first removes those teeth as a healed extraction would look
@@ -90,7 +90,10 @@ def main(argv=None):
     dent = SD.detect_dentition(labels, geom, image)
     (out / "dentition.json").write_text(dent.to_json() + "\n", encoding="utf-8")
     (out / "sites_report.txt").write_text(note + dent.report() + "\n", encoding="utf-8")
-    overview(out / "sites_overview.png", labels, geom, dent)
+    try:
+        overview(out / "sites_overview.png", labels, geom, dent)
+    except ImportError:
+        print("matplotlib is not installed: sites_overview.png skipped (pip install matplotlib)")
     print(note + dent.report())
     print("dentition.json sha256", hashlib.sha256((out / "dentition.json").read_bytes()).hexdigest())
 
