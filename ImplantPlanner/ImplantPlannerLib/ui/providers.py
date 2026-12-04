@@ -80,6 +80,7 @@ class WorkspaceBackend:
             cbct=inp["cbct"], output_folder=output, labels=inp.get("labels", ""), nnunet_model=model,
             device=inp.get("device", "auto"), upper_stl=inp.get("upper", ""), lower_stl=inp.get("lower", ""),
             scans=scans, xray=inp.get("xray", ""), sites=list(inp.get("sites", [])), cache_dir=cache,
+            selected_sites=inp.get("selected_sites"),
         )
 
     # ------------------------------------------------------------- the run
@@ -109,7 +110,11 @@ class WorkspaceBackend:
             size = f.get("size_xyz") or f.get("dimensions")
             if sp and size:
                 case.scan = f"CBCT {min(sp):.2g} mm, {' x '.join(str(int(s)) for s in size)}"
-        case.missing_teeth = tuple(sorted(s.fdi for s in res.sites))
+        dent = getattr(res, "dentition", None)
+        if dent is not None:
+            case.missing_teeth = tuple(sorted(f for f, st in dent.chart_states().items() if st != "present"))
+        else:
+            case.missing_teeth = tuple(sorted(s.fdi for s in res.sites))
         case.sites = tuple(p.site_fdi for p in res.plans if p.status != "not-possible")
         margins = T.load_margins()
         statuses = [T.worst(c.status for c in T.clearances_for(p.clearances_mm, margins) if c.value_mm is not None)
@@ -175,6 +180,10 @@ class WorkspaceBackend:
 
     def sites(self, case):
         return list(self._result(case).sites)
+
+    def dentition(self, case):
+        res = self.runs.get(getattr(case, "case_id", None))
+        return getattr(res, "dentition", None)
 
     def plan(self, case):
         return list(self._result(case).plans) if case.case_id in self.runs else []
@@ -280,6 +289,7 @@ def install(hooks: Hooks = HOOKS, backend: WorkspaceBackend | None = None) -> Wo
         "run_case": backend.run_case,
         "import_checks": backend.import_checks,
         "sites": backend.sites,
+        "dentition": backend.dentition,
         "plan": backend.plan,
         "implant_library": backend.implant_library,
         "adjust": backend.adjust,

@@ -3,7 +3,7 @@
 
 The public scan is fully dentate and has no intraoral scan, so this script:
   1. removes lower teeth 36 and 46 from the DentalSegmentator labels (simulated healed
-     extractions, same method as tools/plan_public_case.py),
+     extractions, site_detection.simulate_extraction: whole teeth, crest healed to bone),
   2. makes a stand-in lower intraoral scan from the remaining crowns and crest surface,
      then moves it by a known rigid transform (so the alignment step has real work to do).
 
@@ -26,7 +26,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 from ImplantPlannerLib.guide import write_binary_stl  # noqa: E402
 from ImplantPlannerLib.models import VolumeGeometry  # noqa: E402
 from ImplantPlannerLib.registration import rigid_matrix, rotation_about, transform_points  # noqa: E402
-from plan_public_case import extract_tooth, molar_point  # noqa: E402
 
 
 def scan_surface(lab: np.ndarray, geom: VolumeGeometry) -> tuple[np.ndarray, np.ndarray]:
@@ -56,11 +55,11 @@ def main(cbct, labels, out):
     lab_img = sitk.ReadImage(str(labels))
     lab = sitk.GetArrayFromImage(lab_img).astype(np.uint8)
     geom = VolumeGeometry.from_sitk(lab_img)
-    truth = {"sites": {}}
-    for side, fdi in (("left", 36), ("right", 46)):
-        pt = molar_point(lab, geom, side)
-        lab = extract_tooth(lab, geom, pt)
-        truth["sites"][str(fdi)] = [round(float(x), 2) for x in pt]
+    from ImplantPlannerLib import site_detection as SD
+
+    lab = SD.simulate_extraction(lab, geom, SD.detect_dentition(lab, geom), [36, 46])
+    # Reference site points (over each gap), for manual-site runs and tests.
+    truth = {"sites": {str(s.fdi): [round(float(x), 2) for x in s.crest_lps] for s in SD.detect_sites(lab, geom)}}
     new = sitk.GetImageFromArray(lab)
     new.CopyInformation(lab_img)
     sitk.WriteImage(new, str(out / "segmentation_labels.nii.gz"), True)

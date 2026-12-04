@@ -211,12 +211,17 @@ class ImportPanel(qt.QWidget):
         sl_ = hbox(srow, (12, 8, 12, 8), 8)
         sl_.addWidget(label("Sites", "title"))
         self.sites_edit = qt.QLineEdit()
-        self.sites_edit.setPlaceholderText("automatic, or e.g. 36:113,72.5,43.5")
+        self.sites_edit.setPlaceholderText("automatic; or add/replace one, e.g. 36:113,72.5,43.5")
         self.sites_edit.setToolTip("Implant sites as FDI:x,y,z in DICOM patient mm. Leave empty to find missing "
                                    "teeth automatically (when site detection is installed). A site given here "
                                    "replaces a detected site with the same number.")
         self.sites_edit.editingFinished.connect(lambda: shell.set_sites(self.sites_edit.text if not callable(self.sites_edit.text) else self.sites_edit.text()))
         sl_.addWidget(self.sites_edit, 1)
+        pick = button("Choose sites", "quiet")
+        pick.setToolTip("After a run: confirm or change the automatically detected sites on the tooth chart; "
+                        "the plan is then made again for your choice (seconds, the segmentation is reused).")
+        pick.clicked.connect(lambda: shell.choose_sites())
+        sl_.addWidget(pick)
         here = button("Add at crosshair", "quiet")
         here.setToolTip("Hold Shift and move the mouse over the gap in a slice view, then click here and type the tooth number.")
         here.clicked.connect(lambda: shell.add_site_at_crosshair())
@@ -729,7 +734,7 @@ class DentalWorkspace(qt.QFrame):
         from ..casefiles import discover, guess_jaw
 
         found = discover(path)
-        for key in ("cbct", "upper", "lower", "xray", "scans", "labels"):
+        for key in ("cbct", "upper", "lower", "xray", "scans", "labels", "sites", "selected_sites", "output"):
             self.case.inputs.pop(key, None)
         self.case.inputs["folder"] = path
         if found.cbct:
@@ -777,6 +782,46 @@ class DentalWorkspace(qt.QFrame):
         self.case.inputs["sites"] = good
         if bad:
             qt.QMessageBox.warning(self, "Sites", "\n".join(bad))
+
+    def choose_sites(self, run=True):
+        """Confirm or change the detected sites (site_detection.SitePicker), then plan again."""
+        if self.case is None:
+            return None
+        dent = self.hooks.call("dentition", self.case) if self.hooks.has("dentition") else None
+        if dent is None:
+            qt.QMessageBox.information(self, "Sites", "Run the automatic plan once first: the sites are found "
+                                       "from the segmentation. Until then you can type sites in the box.")
+            return None
+        from ..site_detection import SiteSelection
+        from .site_picker import SitePicker
+
+        sel = SiteSelection(dent)
+        chosen = self.case.inputs.get("selected_sites")
+        if chosen is not None:
+            for c in sel.candidates():
+                sel.set(c.fdi, c.fdi in chosen)
+        dialog = qt.QDialog(self)
+        dialog.setWindowTitle("Implant sites")
+        dialog.setObjectName("DentalWorkspace")
+        dialog.setStyleSheet(T.stylesheet())
+        lay = vbox(dialog, (0, 0, 0, 0), 0)
+        result = {}
+
+        def confirmed(sites):
+            result["fdis"] = [s.fdi for s in sites]
+            dialog.accept()
+
+        picker = SitePicker(sel, on_confirm=confirmed)
+        lay.addWidget(picker)
+        dialog.resize(460, 720)
+        self._site_dialog = dialog
+        dialog.exec() if hasattr(dialog, "exec") else dialog.exec_()
+        if "fdis" not in result:
+            return None
+        self.case.inputs["selected_sites"] = result["fdis"]
+        if run:
+            self.run_automatic()
+        return result["fdis"]
 
     def add_site_at_crosshair(self):
         if self.case is None:

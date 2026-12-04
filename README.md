@@ -27,9 +27,11 @@ python tools/run_pipeline.py "D:\Scans\Patient 12"
 - **Re-runs are fast**: the AI segmentation (minutes on a GPU, up to an hour on CPU) is cached by the
   fingerprints of the scan, the model and the settings, so a re-run of the same scan takes about 40 s.
   A changed scan or model is always segmented again; `--no-cache` forces it.
-- **Implant sites**: found automatically once the site-detection module is installed; until then,
-  and to override a site, give `--site FDI:x,y,z` (DICOM mm, any point over the gap), or in the
-  workspace type it in the Sites box or use **Add at crosshair**.
+- **Implant sites**: missing teeth are found automatically and the proposed sites are planned. To
+  change the choice, press **Choose sites** in the workspace (tooth chart, tap to add or remove, then
+  Confirm; the plan is made again in seconds) or use `--only-sites 36,46`. A site can also be typed as
+  `--site FDI:x,y,z` (DICOM mm, any point over the gap) or with **Add at crosshair**; it replaces a
+  detected site with the same number.
 - **Progress and stopping**: each step is shown as it runs; Stop ends the run cleanly and the report
   says what was finished. Problems are explained in plain words; technical detail goes to
   `run_debug.log`.

@@ -59,8 +59,11 @@ def _workspace(qtmod, tmp_path):
     return ws, backend
 
 
-def test_run_without_sites_explains_and_shows_progress(qtmod, no_dialogs, tmp_path):
+def test_run_without_sites_explains_and_shows_progress(qtmod, no_dialogs, tmp_path, monkeypatch):
     from phantom import write_phantom
+    from ImplantPlannerLib import headless_stages as HS
+
+    monkeypatch.setattr(HS, "load_site_detector", lambda: None)  # the case where no site can be found
 
     qt, app = qtmod
     case = tmp_path / "Phantom case"
@@ -102,12 +105,10 @@ def test_workspace_scan_to_guide_on_real_cbct(qtmod, no_dialogs, tmp_path, monke
     qt, app = qtmod
     case = tmp_path / "Patient 2"
     make_demo_case.main(REAL_CBCT, ROOT / "tests" / "data" / "PreDentalSurgery_labels.nii.gz", case)
-    truth = json.loads((case / "truth.json").read_text())
     ws, backend = _workspace(qtmod, tmp_path)
     ws.choose_case_folder(str(case))
     assert ws.case.inputs["lower"].endswith("lower_scan.stl")
-    ws.set_sites(" ".join(f"{k}:{','.join(f'{v:.2f}' for v in pt)}" for k, pt in sorted(truth["sites"].items())))
-
+    # no sites typed: the detector proposes them
     events = []
     ws.hooks.on("plan-changed", lambda plan: events.append(len(plan)))
     ws.run_automatic()
@@ -118,6 +119,25 @@ def test_workspace_scan_to_guide_on_real_cbct(qtmod, no_dialogs, tmp_path, monke
     assert "Ready for your review" in ws.last_verdict["headline"]
     table = ws.panels["review"].table
     assert table.rowCount() == 2
+
+    # the dentist confirms only 46 in the site picker; the plan is made again (cached segmentation)
+    from ImplantPlannerLib.ui import site_picker
+
+    real_exec = qt.QDialog.exec
+
+    def confirm_46(dialog):
+        picker = dialog.findChild(site_picker.SitePicker)
+        picker.selection.set(36, False)
+        picker.confirm()
+        return 1
+
+    monkeypatch.setattr(qt.QDialog, "exec", confirm_46)
+    assert ws.choose_sites() == [46]
+    monkeypatch.setattr(qt.QDialog, "exec", real_exec)
+    assert [i.site_fdi for i in ws.plan] == [46]
+    ws.case.inputs["selected_sites"] = None
+    ws.run_automatic()
+    assert [i.site_fdi for i in ws.plan] == [36, 46]
 
     # adjust 46 by 0.5 mm buccal: re-measured with the placement rules
     ws.select_site(46)

@@ -115,6 +115,14 @@ def load_site_detector():
     return getattr(mod, fn_name, None)
 
 
+def _load_dentition_detector():
+    try:
+        mod = importlib.import_module(SITE_DETECTOR[0], package=__package__)
+    except ImportError:
+        return None
+    return getattr(mod, "detect_dentition", None)
+
+
 def find_sites(ctx: dict) -> dict:
     from . import placement as P
 
@@ -125,13 +133,31 @@ def find_sites(ctx: dict) -> dict:
     detector = load_site_detector() if inputs.auto_sites else None
     detector_state = "off" if not inputs.auto_sites else ("installed" if detector else "not installed")
     attention = []
+    selected = getattr(inputs, "selected_sites", None)
+    candidates = []
     if detector is not None:
         import SimpleITK as sitk
 
         image = sitk.GetArrayFromImage(ctx["image"]) if ctx.get("image") is not None else None
-        for s in detector(labels, geom, image):
+        full = _load_dentition_detector()
+        if full is not None:
+            # Every tooth and candidate, so the dentist can confirm or change the choice.
+            dent = full(labels, geom, image)
+            ctx["dentition"] = dent
+            found = dent.sites(selected)
+            out = Path(ctx["output_folder"]) / "sites"
+            out.mkdir(exist_ok=True)
+            (out / "dentition.json").write_text(dent.to_json() + "\n", encoding="utf-8")
+            (out / "sites_report.txt").write_text(dent.report() + "\n", encoding="utf-8")
+            candidates = [{"fdi": c.fdi, "proposed": bool(c.selected), "chosen": c.fdi in {x.fdi for x in found},
+                           "reason": c.reason} for c in dent.candidates]
+        else:
+            if selected is not None:
+                raise ValueError("Choosing sites needs the full site-detection module")
+            found = detector(labels, geom, image)
+        for s in found:
             sites[int(s.fdi)] = s
-            source[int(s.fdi)] = "detected"
+            source[int(s.fdi)] = "detected" if selected is None else "detected, confirmed"
     for text in sorted(getattr(inputs, "sites", []) or []):
         fdi, pt = parse_site(text)
         sites[fdi] = P.site_from_point(labels, geom, jaw_of(fdi), fdi, pt)
@@ -144,7 +170,7 @@ def find_sites(ctx: dict) -> dict:
                    + (" (automatic site detection is not installed yet)" if inputs.auto_sites else ""))
         else:
             why = "no missing teeth that can take an implant were found"
-        return {"skipped": why, "detector": detector_state}
+        return {"skipped": why, "detector": detector_state, "candidates": candidates}
     rows = []
     for s in ordered:
         rows.append({"fdi": s.fdi, "jaw": s.jaw, "source": source[s.fdi],
@@ -153,7 +179,7 @@ def find_sites(ctx: dict) -> dict:
                      "findings": [f.message for f in s.findings]})
         if s.gap_mesiodistal_mm and s.gap_mesiodistal_mm < 5.5:
             attention.append(f"site {s.fdi}: gap only {s.gap_mesiodistal_mm:.1f} mm; is the tooth really missing?")
-    return {"sites": rows, "detector": detector_state, "attention": attention,
+    return {"sites": rows, "detector": detector_state, "candidates": candidates, "attention": attention,
             "message": "sites " + ", ".join(f"{r['fdi']} ({r['source']})" for r in rows)}
 
 

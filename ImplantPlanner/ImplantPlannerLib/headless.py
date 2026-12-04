@@ -62,6 +62,7 @@ class HeadlessInputs:
     export_stl: bool = True
     sites: list[str] = field(default_factory=list)  # "FDI:x,y,z" in LPS mm
     auto_sites: bool = True  # use automatic site detection when that module is installed
+    selected_sites: list[int] | None = None  # dentist's confirmed detected sites; None = automatic choice
     design_guide: bool = True  # design a guide for every jaw with implants and an aligned scan
     cache_dir: str = ""  # segmentation cache; "" = no cache (the CLI passes ~/.implant-planner/cache)
 
@@ -79,6 +80,7 @@ class HeadlessResult:
     sites: list = field(default_factory=list)  # ToothSite objects used for planning
     plans: list = field(default_factory=list)  # PlannedImplant objects
     aligned_scans: dict = field(default_factory=dict)  # jaw -> aligned STL path
+    dentition: Any = None  # site_detection.Dentition (every tooth and candidate site), when detected
 
     @property
     def ok(self) -> bool:
@@ -542,6 +544,7 @@ def _run(inputs: HeadlessInputs, res: HeadlessResult, out: Path, log, prog: Prog
                 res.sites = list(ctx.get("sites") or [])
                 res.plans = list(ctx.get("plans") or [])
                 res.aligned_scans = dict(ctx.get("aligned_scans") or {})
+                res.dentition = ctx.get("dentition")
                 debug.extend(ctx.get("debug", []))
     elif res.ok is False and "segment" not in prog.states:
         prog("segment", "skipped")

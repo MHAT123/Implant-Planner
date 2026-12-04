@@ -22,6 +22,7 @@ name               called as                                    returns
 run_case           fn(case, progress=cb, cancel=cb)             dict(state, headline, report, ok)
 import_checks      fn(case)                                     list[(input, status, text)]
 sites              fn(case)                                     list[ToothSite]
+dentition          fn(case)                                     site_detection.Dentition or None
 plan               fn(case)                                     list[PlannedImplant]
 implant_library    fn()                                         list[ImplantSpec]
 adjust             fn(case, fdi, Adjustment)                    PlannedImplant
@@ -52,7 +53,7 @@ STEP_TITLES = {
     "guide": "Guide",
 }
 PROVIDERS = (
-    "run_case", "import_checks", "sites", "plan", "implant_library", "adjust",
+    "run_case", "import_checks", "sites", "dentition", "plan", "implant_library", "adjust",
     "guide_export", "report_export", "viewer_layout", "focus_site",
 )
 EVENTS = ("case-opened", "step-changed", "site-selected", "plan-changed", "guide-exported")

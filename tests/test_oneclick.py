@@ -236,15 +236,14 @@ def test_site_detector_hook_and_manual_override(phantom, tmp_path, monkeypatch):
     assert "skipped" in res.stages["implant_sites"]["result"]
 
 
-def test_no_detector_no_sites_says_what_to_do(phantom, tmp_path):
+def test_no_detector_no_sites_says_what_to_do(phantom, tmp_path, monkeypatch):
+    from ImplantPlannerLib import headless_stages as HS
     from ImplantPlannerLib.headless import HeadlessInputs, run
-    from ImplantPlannerLib.headless_stages import load_site_detector
 
+    monkeypatch.setattr(HS, "load_site_detector", lambda: None)
     res = run(HeadlessInputs(cbct=str(phantom["cbct"]), labels=str(phantom["labels"]), output_folder=str(tmp_path / "o"),
                              export_stl=False), log=lambda _t: None)
-    st = res.stages["implant_sites"]["result"]
-    if load_site_detector() is None:
-        assert "--site" in st["skipped"]
+    assert "--site" in res.stages["implant_sites"]["result"]["skipped"]
     assert res.stages["surgical_guide"]["result"] == {"skipped": "no implant to guide"}
 
 
@@ -292,3 +291,28 @@ def test_one_click_real_case_scan_to_guide(tmp_path):
     expect = transform_points(np.array(truth["scan_to_cbct"]), moved)
     assert np.abs(aligned - expect).max() < 0.25
     assert "Ready for your review" in (out / "REPORT.html").read_text()
+
+
+@pytest.mark.skipif(REAL_CBCT is None, reason="run: python tools/fetch_datasets.py slicer-cbct-dental-surgery")
+def test_fully_automatic_sites_and_dentist_choice(tmp_path):
+    """No sites given: the detector finds the two simulated extractions and both are
+    planned and guided. --only-sites 46 plans exactly the dentist's choice."""
+    import run_pipeline
+    import make_demo_case
+
+    case = tmp_path / "Patient 3"
+    make_demo_case.main(REAL_CBCT, REF_LABELS, case)
+    (case / "truth.json").unlink()
+    assert run_pipeline.main([str(case), "--no-stl", "-q", "-o", str(tmp_path / "auto")]) == 0
+    rep = json.loads((tmp_path / "auto" / "run_report.json").read_text())
+    st = rep["stages"]["implant_sites"]["result"]
+    assert [(s["fdi"], s["source"]) for s in st["sites"]] == [(36, "detected"), (46, "detected")]
+    assert {c["fdi"] for c in st["candidates"] if c["proposed"]} == {36, 46}
+    assert (tmp_path / "auto" / "sites" / "dentition.json").exists()
+    imps = rep["stages"]["implant_planning"]["result"]["implants"]
+    assert [i["site_fdi"] for i in imps] == [36, 46] and all(i["status"] == "planned" for i in imps)
+    assert rep["stages"]["surgical_guide"]["result"]["guides"]["lower"]["ok_to_print"]
+
+    assert run_pipeline.main([str(case), "--no-stl", "--no-guide", "-q", "--only-sites", "46", "-o", str(tmp_path / "one")]) == 0
+    rep = json.loads((tmp_path / "one" / "run_report.json").read_text())
+    assert [i["site_fdi"] for i in rep["stages"]["implant_planning"]["result"]["implants"]] == [46]
