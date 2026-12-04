@@ -1,0 +1,75 @@
+name: end-to-end
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      nnunet:
+        description: "Also run the real AI segmentation twice (about 40 minutes on CPU)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 3 * * 1"  # Mondays 03:00 UTC: full AI determinism run
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - name: Download the open-source dental CBCT sample (GitHub-hosted, SHA-256 checked)
+        run: python tools/fetch_datasets.py slicer-cbct-dental-surgery
+      - name: Unit, end-to-end and determinism tests (synthetic phantom + real CBCT)
+        run: python -m pytest -q tests -rs
+      - name: Determinism report on the real CBCT
+        run: |
+          python tools/evaluate.py determinism --keep det --json determinism.json -- \
+            --cbct data/slicer-cbct-dental-surgery/downloads/PreDentalSurgery.gipl.gz \
+            --labels tests/data/PreDentalSurgery_labels.nii.gz
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-report
+          path: |
+            determinism.json
+            det/run1/run_report.*
+
+  nnunet-determinism:
+    # The real DentalSegmentator model, run twice on CPU with the module's fixed settings.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nnunet)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install nnunetv2 -r requirements-dev.txt
+      - run: python tools/fetch_datasets.py slicer-cbct-dental-surgery
+      - name: Download DentalSegmentator weights (CC BY 4.0)
+        run: |
+          curl -sSL -o weights.zip https://github.com/gaudot/SlicerDentalSegmentator/releases/download/v1.0.0-alpha/Dataset111_453CT_v100.zip
+          mkdir -p model && unzip -q weights.zip -d model
+      - name: Segment twice and compare byte for byte
+        run: |
+          python tools/evaluate.py determinism --keep det --json determinism.json -- \
+            --cbct data/slicer-cbct-dental-surgery/downloads/PreDentalSurgery.gipl.gz \
+            --nnunet-model model --no-stl
+      - name: Agreement with the stored reference segmentation
+        run: |
+          python tools/evaluate.py accuracy --pred det/run1/segmentation.nrrd \
+            --ref tests/data/PreDentalSurgery_labels.nii.gz --min-dice 0.95 --json accuracy.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nnunet-report
+          path: |
+            determinism.json
+            accuracy.json
+            det/run1/run_report.*

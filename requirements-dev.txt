@@ -2,3 +2,5 @@ numpy
 pydicom>=3
 SimpleITK
 pytest
+scipy
+scikit-image
