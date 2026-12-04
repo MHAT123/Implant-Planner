@@ -43,6 +43,7 @@ TEETH_LABEL = {"upper": 3, "lower": 4}
 # so a good fit is typically 0.1-0.3 mm RMS.
 MAX_RMS_MM = 0.5  # above: refuse
 WARN_RMS_MM = 0.3  # above: warn
+TIGHT_CUT_MM = 0.5  # final refinement: only pairs closer than this steer the fit
 INLIER_MM = 1.0  # a scan point within this distance of the CBCT tooth surface counts as matched
 MIN_OVERLAP = 0.25  # fraction of scan points that must match (rest is gum/palate)
 MIN_COVERAGE = 0.50  # full arch: fraction of CBCT crown surface the aligned scan must cover
@@ -164,7 +165,7 @@ def stl_points(path: str | os.PathLike) -> np.ndarray:
 
 
 # ----------------------------------------------------------------------------- ICP
-def _icp(src: np.ndarray, tree, tgt: np.ndarray, start: np.ndarray, iters: int):
+def _icp(src: np.ndarray, tree, tgt: np.ndarray, start: np.ndarray, iters: int, fixed_cut: float | None = None):
     m = start.copy()
     cut = None
     prev = np.inf
@@ -172,7 +173,10 @@ def _icp(src: np.ndarray, tree, tgt: np.ndarray, start: np.ndarray, iters: int):
         moved = transform_points(m, src)
         d, idx = tree.query(moved, k=1, workers=-1)
         med = float(np.median(d))
-        cut = max(3.0 * med, INLIER_MM) if cut is None else max(min(cut, 3.0 * med), INLIER_MM)
+        if fixed_cut is not None:
+            cut = fixed_cut
+        else:
+            cut = max(3.0 * med, INLIER_MM) if cut is None else max(min(cut, 3.0 * med), INLIER_MM)
         keep = d < cut
         if keep.sum() < 10:
             break
@@ -430,6 +434,9 @@ def register_points(
         out = []
         for _, n, m in picked:
             m = _icp(source, tree, target, m, MAX_ITER)
+            # Final pass with a tight cut-off: only scan points on the teeth steer the fit,
+            # so gum, vestibule and palate near the teeth cannot pull it off.
+            m = _icp(source, tree, target, m, MAX_ITER, fixed_cut=TIGHT_CUT_MM)
             s, rms, ov = _score(source, tree, m)
             out.append((s, n, m, rms, ov))
         return out, k

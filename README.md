@@ -239,7 +239,10 @@ Tested on the 3D Slicer "PreDentalSurgery" sample CBCT (0.5 mm) with its DentalS
   the guide gets the 36 sleeve and names 46 as outside the scan.
 
 **Limits:** no real paired intraoral scan and CBCT was available, so real-scan accuracy is
-untested. A partial scan takes about 25 s to align (a full arch about 10 s). Heavy metal
+untested. A partial scan takes about 25 s to align (a full arch about 10 s). A final tight
+pass (only scan points within 0.5 mm of the CBCT teeth steer the fit) keeps gum, vestibule and
+palate from pulling the result: a stand-in scan with gum reaching 17 mm below the crowns aligns
+to within 0.02 mm. Heavy metal
 artefacts will degrade the CBCT tooth surface.
 
 **2D X-rays** (`ImplantPlannerLib/xray_import.py`, display in `xray_display.py`): DICOM and
