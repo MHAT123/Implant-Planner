@@ -6,8 +6,8 @@
   "sleeves": {
     "narrow": {"reference": "125.135", "colour": "violet", "inner_mm": 3.5, "outer_mm": 4.0, "stop_mm": 4.6, "verified": true,
                "fits_helix_diameters_mm": [3.5]},
-    "regular": {"reference": "125.136", "colour": "blue", "inner_mm": 4.5, "outer_mm": 5.2, "stop_mm": 6.0, "verified": false,
-                "_note": "Shop lists the body as 6.9 mm, which is larger than its own 6.0 mm stop and equal to the wide sleeve, so it is a shop error. 5.2 mm is a placeholder; measure the sleeve.",
+    "regular": {"reference": "125.136", "colour": "blue", "inner_mm": 4.5, "outer_mm": 5.1, "stop_mm": 6.0, "verified": false,
+                "_note": "Body 5.1 mm from the Neodent GM guided surgery manual (EU English, 10650, 2024); the older US manual (NAMLIT-2033 V1) prints 5.0 mm, and the shop page wrongly lists 6.9 mm. The table was read from extracted PDF text, so check the fit on the first printed guide.",
                 "fits_helix_diameters_mm": [3.5, 3.75, 4.0, 4.3]},
     "wide": {"reference": "125.137", "colour": "green", "inner_mm": 6.2, "outer_mm": 6.9, "stop_mm": 7.4, "verified": true,
              "fits_helix_diameters_mm": [5.0, 6.0]}

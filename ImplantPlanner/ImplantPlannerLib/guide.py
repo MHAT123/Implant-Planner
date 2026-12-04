@@ -419,7 +419,7 @@ def design_guide(scan_tris_lps: np.ndarray, plan: GuidePlan, settings: GuideSett
         if not sl.get("verified", False):
             findings.append(Finding("WARNING", "sleeve-unverified",
                                     f"Site {p.site_fdi}: {name} sleeve ({sl['reference']}) outer diameter "
-                                    f"{sl['outer_mm']} mm is not verified. Measure the sleeve before printing."))
+                                    f"{sl['outer_mm']} mm is not fully verified. " + sl.get("_note", "Measure the sleeve before printing.")))
 
         rel = P - top
         t = rel @ a_g  # <= 0 below the top

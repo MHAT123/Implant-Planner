@@ -101,8 +101,9 @@ inspection windows over cusp tips. All settings are in
 
 Sleeves: Neodent GM NGS narrow (125.135), regular (125.136) and wide (125.137), 4 mm high,
 H9 or H11 (sleeve top 9 or 11 mm above the implant platform). The lowest offset whose sleeve
-clears the teeth and gum is chosen. **The regular sleeve's outer diameter is not verified**
-(the manufacturer's shop lists an impossible value); measure a sleeve and update the JSON.
+clears the teeth and gum is chosen. The regular sleeve's body
+diameter (5.1 mm) comes from the Neodent GM guided manual (the older US manual says 5.0 mm,
+the shop page an impossible 6.9 mm), so check the fit on the first printed guide.
 
 Test on the public scan: `python scripts/make_guide_test_case.py Example_02.stl face_labels.npy case/`
 (scan from github.com/Tai-Hsien/Mesh_Labeler), then `IMPLANT_GUIDE_CASE=case python -m pytest tests/test_guide.py`.
