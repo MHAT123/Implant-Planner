@@ -16,6 +16,7 @@ import qt
 
 from . import theme as T
 from .hooks import HOOKS, STEPS, Adjustment, NotProvided
+from .slicer_layout import CLINICAL_MODE, jump_to, show_site_tags
 from .widgets import ClearanceGauge, FdiChart, StatusMark, ToothChart, legend_row, LOWER, UPPER
 
 
@@ -27,7 +28,7 @@ class CaseSummary:
     patient: str = ""                # initials or reference; never shown in full by default
     scan_date: str = ""              # ISO date of the CBCT
     scan: str = ""                   # "CBCT 0.5 mm, 360 x 360 x 330"
-    inputs: dict = field(default_factory=dict)   # "cbct" / "upper" / "lower" / "xray" -> path
+    inputs: dict = field(default_factory=dict)   # "cbct"/"xray" -> path; "upper"/"lower" -> [paths], partial scans allowed
     missing_teeth: tuple = ()        # FDI numbers
     sites: tuple = ()                # FDI numbers with a planned implant
     status: str = "unmeasured"       # worst clearance status of the plan
@@ -170,8 +171,8 @@ class CasesPanel(qt.QWidget):
 class ImportPanel(qt.QWidget):
     ROWS = (
         ("cbct", "CBCT", "DICOM folder", True),
-        ("upper", "Upper scan", "intraoral STL", False),
-        ("lower", "Lower scan", "intraoral STL", False),
+        ("upper", "Upper scans", "STL, full arch or partial", False),
+        ("lower", "Lower scans", "STL, full arch or partial", False),
         ("xray", "X-ray", "periapical or OPG", False),
     )
     STAGES = (("check", "Input checks"), ("segment", "Segmentation"),
@@ -189,12 +190,11 @@ class ImportPanel(qt.QWidget):
             text = vbox(spacing=3)
             head = hbox(spacing=8)
             head.addWidget(label(title, "title"))
-            head.addWidget(label(kind if required else kind + ", optional", "hint"))
+            head.addWidget(label(kind, "hint"))
             head.addStretch(1)
             text.addLayout(head)
-            detail = label("Not added", "label")
-            detail.setWordWrap(True)
-            text.addWidget(detail)
+            detail = vbox(spacing=2)
+            text.addLayout(detail)
             rl.addLayout(text, 1)
             choose = button("Add", "quiet")
             choose.clicked.connect(lambda _=False, k=key: shell.choose_input(k))
@@ -220,20 +220,36 @@ class ImportPanel(qt.QWidget):
         run.setToolTip("Same input, same plan: every step is deterministic and logged with file fingerprints")
         run.clicked.connect(lambda: shell.run_automatic())
         lay.addWidget(run)
+        run.setVisible(False)  # the top bar carries Run
 
     def show_case(self, case: CaseSummary, findings: dict):
         """findings: key -> (status, text) from the import checks."""
+        import os
+
         for key, (detail, _mark, choose) in self.rows.items():
-            path = case.inputs.get(key, "")
-            status, text = findings.get(key, ("unmeasured", "Not added" if not path else path))
-            if status in ("caution", "violation"):
-                text = SHAPE_CHAR[status] + text
-            detail.setText(text)
-            detail.setProperty("role", "num" if status in ("caution", "violation") else "label")
-            detail.setProperty("flag", status)
-            restyle(detail)
-            added = bool(path) or status != "unmeasured"
-            choose.setText("Change" if added else "Add")
+            paths = case.inputs.get(key) or []
+            paths = [paths] if isinstance(paths, str) else list(paths)
+            lines, worst = [], "unmeasured"
+            if key in findings:
+                status, text = findings[key]
+                lines.append((status, text))
+            for path in paths:  # one line per partial scan, with its own check result
+                name = os.path.basename(path.rstrip("/\\")) or path
+                status, text = findings.get(f"{key}:{name}", ("unmeasured", ""))
+                lines.append((status, f"{name}    {text}".rstrip()))
+            if not lines:
+                lines = [("unmeasured", "Not added")]
+            clear_layout(detail)
+            for status, t in lines:
+                flagged_line = status in ("caution", "violation")
+                w = label(SHAPE_CHAR.get(status, "") + t, "num" if flagged_line else "label")
+                w.setProperty("flag", status)
+                w.setWordWrap(True)
+                detail.addWidget(w)
+            if key in ("upper", "lower"):
+                choose.setText("Add scan")
+            else:
+                choose.setText("Change" if (paths or findings.get(key, ("unmeasured",))[0] != "unmeasured") else "Add")
 
     def show_stages(self, done: dict):
         words = {"safe": "Done", "caution": "Check", "violation": "Failed", "unmeasured": "Skipped"}
@@ -348,26 +364,9 @@ class ReviewPanel(qt.QWidget):
         lay.addWidget(self.chart)
         lay.addSpacing(16)
 
-        self.table = qt.QTableWidget(0, len(self.COLS))
-        self.table.setHorizontalHeaderLabels(list(self.COLS))
-        self.table.verticalHeader().setVisible(False)
-        self.table.setShowGrid(False)
-        self.table.setFocusPolicy(qt.Qt.NoFocus)
-        self.table.setSelectionBehavior(qt.QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(qt.QAbstractItemView.SingleSelection)
-        self.table.setEditTriggers(qt.QAbstractItemView.NoEditTriggers)
-        self.table.setVerticalScrollBarPolicy(qt.Qt.ScrollBarAlwaysOff)
-        self.table.setHorizontalScrollBarPolicy(qt.Qt.ScrollBarAlwaysOff)
-        hh = self.table.horizontalHeader()
-        hh.setDefaultAlignment(qt.Qt.AlignLeft | qt.Qt.AlignVCenter)
-        hh.setStretchLastSection(True)
-        for i, w in enumerate((48, 96, 70, 70)):
-            self.table.setColumnWidth(i, w)
-        self.table.cellClicked.connect(lambda r, c: shell.select_site(self._fdis[r]))
-        lay.addWidget(self.table)
-        note = label("Clearances in mm. \u25b2 within 1 mm of the minimum, \u25a0 below it.", "hint")
-        note.setWordWrap(True)
-        lay.addWidget(note)
+        self.site_list = vbox(spacing=0)
+        lay.addLayout(self.site_list)
+        self._rows = {}
         lay.addSpacing(22)
 
         # selected site
@@ -419,6 +418,7 @@ class ReviewPanel(qt.QWidget):
         self.accept_btn.clicked.connect(lambda: shell.accept_plan())
         bl.addWidget(self.accept_btn)
         outer.addWidget(bar)
+        bar.setVisible(False)  # the top bar carries Accept; [ and ] step through sites
         self._fdis = []
 
     def _toggle_adjust(self, on):
@@ -437,32 +437,12 @@ class ReviewPanel(qt.QWidget):
         self.chart.setData(states, site_status)
 
         self._fdis = [imp.site_fdi for imp in plan]
-        self.table.setRowCount(len(plan))
-        for r, imp in enumerate(plan):
-            cl = {c.key: c for c in T.clearances_for(imp.clearances_mm, margins)}
-            bone = bone_value(imp.clearances_mm)
-            bone_min = min(cl["bone wall"].minimum_mm, cl["bone below apex"].minimum_mm)
-            bone_c = T.Clearance("bone", "Bone", bone, bone_min, T.classify(bone, bone_min), "Bone")
-            cells = [(str(imp.site_fdi), "site"),
-                     (f"{imp.spec.diameter_mm:.1f} × {imp.spec.length_mm:g}", "safe"),
-                     (flagged(cl["mandibular canal"]), cl["mandibular canal"].status),
-                     (flagged(cl["adjacent roots"]), cl["adjacent roots"].status),
-                     (flagged(bone_c), bone_c.status)]
-            for col, (text, st) in enumerate(cells):
-                item = qt.QTableWidgetItem(text)
-                f = qt.QFont(item.font())
-                if col == 0 or st in ("caution", "violation"):
-                    f.setBold(True)
-                item.setFont(f)
-                item.setForeground(qt.QBrush(qt.QColor(
-                    T.STATUS_COLOUR[st] if st in ("caution", "violation") else T.TEXT)))
-                tip = {2: cl["mandibular canal"], 3: cl["adjacent roots"], 4: bone_c}.get(col)
-                if tip is not None:
-                    item.setToolTip(tip.detail)
-                self.table.setItem(r, col, item)
-            self.table.setRowHeight(r, 30)
-        self.table.horizontalHeader().setFixedHeight(26)
-        self.table.setFixedHeight(26 + 30 * len(plan) + 2)
+        clear_layout(self.site_list)
+        self._rows = {}
+        for imp in plan:
+            row = SiteRow(imp, margins, self.shell.select_site)
+            self.site_list.addWidget(row)
+            self._rows[imp.site_fdi] = row
 
         statuses = [plan_status(i, margins) for i in plan]
         worst = T.worst(statuses) if plan else "unmeasured"
@@ -480,8 +460,8 @@ class ReviewPanel(qt.QWidget):
 
     def show_site(self, imp, margins):
         self.chart.select(imp.site_fdi)
-        if imp.site_fdi in self._fdis:
-            self.table.selectRow(self._fdis.index(imp.site_fdi))
+        for fdi, row in self._rows.items():
+            row.setSelected(fdi == imp.site_fdi)
         self.site_no.setText(str(imp.site_fdi))
         self.site_implant.setText(f"{imp.spec.system} {imp.spec.diameter_mm:.1f} × {imp.spec.length_mm:g} mm")
         self.site_implant.setToolTip(short_reason(imp))
@@ -689,6 +669,7 @@ class GuidePanel(qt.QWidget):
         self.export_btn.setEnabled(False)
         self.export_btn.clicked.connect(lambda: shell.export_guide())
         bl.addWidget(self.export_btn)
+        self.export_btn.setVisible(False)  # the top bar carries Export
         outer.addWidget(bar)
         self._worst = "unmeasured"
 
@@ -696,6 +677,8 @@ class GuidePanel(qt.QWidget):
         ok = self._worst != "violation" and bool(self.shell.plan)
         self.signoff.setEnabled(ok)
         self.export_btn.setEnabled(ok and self.signoff.isChecked())
+        if getattr(self.shell, "topbar", None) is not None:
+            self.shell.topbar.refresh()
 
     def show_plan(self, plan, margins):
         statuses = [plan_status(i, margins) for i in plan]
@@ -718,6 +701,134 @@ VISIBLE_STEPS = ("cases", "import", "review", "guide")
 VISIBLE_TITLES = {"cases": "Cases", "import": "Import", "review": "Plan", "guide": "Guide"}
 
 
+class TopBar(qt.QFrame):
+    """Case, steps and the one next action, in a single bar across the top of
+    the window (clinical mode puts it there; it can also sit in the panel)."""
+
+    def __init__(self, ws):
+        super().__init__()
+        self.ws = ws
+        self.setObjectName("DentalTopBar")
+        self.setStyleSheet(T.stylesheet("#DentalTopBar"))
+        inner = qt.QFrame()
+        inner.setProperty("role", "topbar")
+        outer = hbox(self, (0, 0, 0, 0), 0)
+        outer.addWidget(inner)
+        lay = hbox(inner, (20, 0, 14, 0), 0)
+        case_box = vbox(spacing=1)
+        self.case_title = label("No case open", "case")
+        self.case_meta = label("", "hint")
+        case_box.addStretch(1)
+        case_box.addWidget(self.case_title)
+        case_box.addWidget(self.case_meta)
+        case_box.addStretch(1)
+        lay.addLayout(case_box)
+        lay.addSpacing(40)
+        self.step_buttons = {}
+        for step in VISIBLE_STEPS:
+            b = button(VISIBLE_TITLES[step], "step")
+            b.clicked.connect(lambda _=False, s=step: ws.go(s))
+            lay.addWidget(b)
+            lay.addSpacing(22)
+            self.step_buttons[step] = b
+        lay.addStretch(1)
+        self.verdict = label("", "label")
+        lay.addWidget(self.verdict)
+        lay.addSpacing(16)
+        self.primary = button("", "primary")
+        self.primary.setMinimumWidth(150)
+        self.primary.clicked.connect(self._primary)
+        lay.addWidget(self.primary)
+        if ws.on_exit:
+            lay.addSpacing(8)
+            leave = button("Exit", "quiet")
+            leave.setToolTip("Leave clinical mode and restore the standard Slicer window")
+            leave.clicked.connect(lambda: ws.on_exit())
+            lay.addWidget(leave)
+        self.setFixedHeight(56)
+
+    def _primary(self):
+        step = self.ws.step
+        if step == "cases":
+            self.ws.new_case()
+        elif step == "import":
+            self.ws.run_automatic()
+        elif step == "review":
+            self.ws.accept_plan()
+        elif step == "guide":
+            self.ws.export_guide()
+
+    def refresh(self):
+        ws = self.ws
+        order = list(VISIBLE_STEPS)
+        for s, b in self.step_buttons.items():
+            state = "current" if s == ws.step else ("done" if order.index(s) < order.index(ws.step) else "todo")
+            b.setProperty("state", state)
+            b.setEnabled(s == "cases" or ws.case is not None)
+            restyle(b)
+        text = {"cases": "New case", "import": "Run automatic plan", "review": "Accept plan",
+                "guide": "Export guide"}[ws.step]
+        self.primary.setText(text)
+        enabled = True
+        if ws.step == "review":
+            enabled = ws.panels["review"].accept_btn.isEnabled() if isinstance(ws.panels["review"], ReviewPanel) else True
+        if ws.step == "guide":
+            g = ws.panels["guide"]
+            enabled = g.export_btn.isEnabled() if isinstance(g, GuidePanel) else True
+        self.primary.setEnabled(enabled)
+        verdict = ""
+        if ws.step in ("review", "guide") and ws.plan:
+            statuses = [plan_status(i, ws.margins) for i in ws.plan]
+            n_bad = statuses.count("violation")
+            n_close = statuses.count("caution")
+            if n_bad:
+                verdict = f"■ {n_bad} site{'s' if n_bad > 1 else ''} below a minimum"
+            elif n_close:
+                verdict = f"▲ {n_close} of {len(statuses)} sites close to a minimum"
+            else:
+                verdict = f"All {len(statuses)} sites clear"
+            if ws.step == "guide" and not enabled and not n_bad:
+                verdict = "Tick the check to export"
+        self.verdict.setText(verdict)
+        flag = "violation" if verdict.startswith("■") else ("caution" if verdict.startswith("▲") else "safe")
+        self.verdict.setProperty("role", "num" if flag != "safe" else "label")
+        self.verdict.setProperty("flag", flag)
+        restyle(self.verdict)
+
+
+class SiteRow(qt.QFrame):
+    """One planned site: number, implant, and only what needs attention."""
+
+    def __init__(self, imp, margins, on_click):
+        super().__init__()
+        self.setProperty("role", "siterow")
+        self.setCursor(qt.QCursor(qt.Qt.PointingHandCursor))
+        self.fdi = imp.site_fdi
+        self.on_click = on_click
+        lay = hbox(self, (14, 10, 12, 10), 14)
+        n = label(str(imp.site_fdi), "site")
+        n.setMinimumWidth(44)
+        lay.addWidget(n, 0, qt.Qt.AlignVCenter)
+        text = vbox(spacing=2)
+        text.addWidget(label(f"{imp.spec.diameter_mm:.1f} × {imp.spec.length_mm:g} mm   {imp.spec.system}", "body"))
+        flags = [c for c in T.clearances_for(imp.clearances_mm, margins)
+                 if c.value_mm is not None and c.status in ("caution", "violation")]
+        if flags:
+            worst = T.worst(c.status for c in flags)
+            line = num("   ".join(f"{SHAPE_CHAR[c.status]}{c.short} {c.value_mm:.1f}" for c in flags), worst)
+        else:
+            line = label("Every clearance clear", "hint")
+        text.addWidget(line)
+        lay.addLayout(text, 1)
+
+    def setSelected(self, on):
+        self.setProperty("selected", "true" if on else "false")
+        restyle(self)
+
+    def mousePressEvent(self, _e):
+        self.on_click(self.fdi)
+
+
 class DentalWorkspace(qt.QFrame):
     """The whole workspace panel. Put it in the Slicer module panel."""
 
@@ -736,8 +847,7 @@ class DentalWorkspace(qt.QFrame):
         self.step = "cases"
 
         root = vbox(self, (0, 0, 0, 0), 0)
-        root.addWidget(self._header())
-        root.addWidget(self._stepper())
+        self._root = root
         self.stack = qt.QStackedWidget()
         self.panels = {}
         builtin = {"cases": CasesPanel, "import": ImportPanel, "review": ReviewPanel, "guide": GuidePanel}
@@ -749,54 +859,15 @@ class DentalWorkspace(qt.QFrame):
         review = self.panels["review"]
         self.panels["adjust"] = review.adjust if isinstance(review, ReviewPanel) else None
         root.addWidget(self.stack, 1)
+        self.topbar = TopBar(self)
+        self.case_title, self.case_meta = self.topbar.case_title, self.topbar.case_meta
+        self.case_mark = StatusMark("unmeasured", "")
+        self.case_mark.setVisible(False)
+        root.insertWidget(0, self.topbar)
         for key, delta in (("]", +1), ("[", -1)):
             sc = qt.QShortcut(qt.QKeySequence(key), self)
             sc.activated.connect(lambda d=delta: self.step_site(d))
         self.go("cases")
-
-    # chrome ---------------------------------------------------------------
-    def _header(self):
-        f = qt.QFrame()
-        f.setProperty("role", "header")
-        lay = hbox(f, (16, 14, 12, 12), 10)
-        left = vbox(spacing=2)
-        self.case_title = label("No case open", "case")
-        self.case_meta = label("Open a case or start a new one", "hint")
-        left.addWidget(self.case_title)
-        left.addWidget(self.case_meta)
-        lay.addLayout(left, 1)
-        self.case_mark = StatusMark("unmeasured", "")
-        self.case_mark.setVisible(False)
-        lay.addWidget(self.case_mark, 0, qt.Qt.AlignTop)
-        if self.on_exit:
-            leave = button("Exit", "quiet")
-            leave.setToolTip("Leave clinical mode and restore the standard Slicer window")
-            leave.clicked.connect(lambda: self.on_exit())
-            lay.addWidget(leave, 0, qt.Qt.AlignTop)
-        return f
-
-    def _stepper(self):
-        f = qt.QFrame()
-        f.setProperty("role", "header")
-        lay = hbox(f, (16, 0, 16, 0), 20)
-        self.step_buttons = {}
-        for i, step in enumerate(VISIBLE_STEPS):
-            b = button(VISIBLE_TITLES[step].upper(), "step")
-            b.clicked.connect(lambda _=False, s=step: self.go(s))
-            lay.addWidget(b)
-            self.step_buttons[step] = b
-        lay.addStretch(1)
-        return f
-
-    def _footer(self):
-        f = qt.QFrame()
-        f.setProperty("role", "footer")
-        lay = hbox(f, (16, 8, 16, 8), 8)
-        lay.addWidget(label("Not a medical device", "hint"), 1)
-        lay.addWidget(label(f"Minimum  canal {self.margins['mandibular_canal_mm']:.1f}  ·  root "
-                            f"{self.margins['adjacent_root_mm']:.1f}  ·  implant "
-                            f"{self.margins['between_implants_mm']:.1f} mm", "hint"))
-        return f
 
     # navigation -------------------------------------------------------------
     def go(self, step):
@@ -807,16 +878,11 @@ class DentalWorkspace(qt.QFrame):
             step = "cases"
         self.step = step
         self.stack.setCurrentWidget(self.panels[step])
-        order = list(VISIBLE_STEPS)
-        for s, b in self.step_buttons.items():
-            state = "current" if s == step else ("done" if order.index(s) < order.index(step) else "todo")
-            b.setProperty("state", state)
-            b.setEnabled(s == "cases" or self.case is not None)
-            restyle(b)
         self._refresh_step()
         review = self.panels["review"]
         if open_adjust and isinstance(review, ReviewPanel) and self.plan:
             review.adjust_btn.setChecked(True)
+        self.topbar.refresh()
         self.hooks.emit("step-changed", "adjust" if open_adjust else step)
 
     def _refresh_step(self):
@@ -835,10 +901,21 @@ class DentalWorkspace(qt.QFrame):
                 return
         if self.step == "review" and isinstance(p, ReviewPanel):
             p.show_plan(self.case, self.plan, self.margins)
+            if CLINICAL_MODE.active:
+                show_site_tags(self.plan, self.select_site)
             self.select_site(self.selected_fdi if self.selected_fdi in [i.site_fdi for i in self.plan]
                              else self.plan[0].site_fdi)
         if self.step == "guide" and isinstance(p, GuidePanel):
             p.show_plan(self.plan, self.margins)
+
+    def detach_topbar(self):
+        """Take the top bar out of the panel, to place it across the window."""
+        self._root.removeWidget(self.topbar)
+        self.topbar.setParent(None)
+        return self.topbar
+
+    def attach_topbar(self):
+        self._root.insertWidget(0, self.topbar)
 
     def _refresh_adjust(self):
         a = self.panels.get("adjust")
@@ -887,6 +964,16 @@ class DentalWorkspace(qt.QFrame):
     def choose_input(self, key):
         if self.case is None:
             return
+        if key in ("upper", "lower"):
+            # partial (quadrant or sextant) scans: add as many as there are; each is aligned on its own
+            files = qt.QFileDialog.getOpenFileNames(self, f"Add {key} intraoral scans", "", "STL (*.stl)")
+            files = files[0] if isinstance(files, tuple) else files
+            if files:
+                current = self.case.inputs.get(key) or []
+                current = [current] if isinstance(current, str) else list(current)
+                self.case.inputs[key] = current + [f for f in files if f not in current]
+                self._refresh_step()
+            return
         if key == "cbct":
             path = qt.QFileDialog.getExistingDirectory(self, "Choose the CBCT DICOM folder")
         else:
@@ -926,6 +1013,10 @@ class DentalWorkspace(qt.QFrame):
                 self._refresh_adjust()
         if self.hooks.has("focus_site"):
             self.hooks.call("focus_site", self.case, fdi)
+        elif CLINICAL_MODE.active:
+            # no viewer module: centre Slicer's own views on the middle of the implant
+            mid = [(a + b) / 2.0 for a, b in zip(imp.platform_lps, imp.apex_lps)]
+            jump_to(mid)
         self.hooks.emit("site-selected", fdi)
 
     def step_site(self, delta):

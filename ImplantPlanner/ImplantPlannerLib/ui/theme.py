@@ -210,9 +210,13 @@ def worst(statuses) -> Status:
 
 # --------------------------------------------------------------- stylesheet --
 
-def stylesheet() -> str:
-    """Qt stylesheet for the workspace. Scoped to #DentalWorkspace so it never
+def stylesheet(scope: str = "#DentalWorkspace") -> str:
+    """Qt stylesheet for the workspace. Scoped to one object name so it never
     restyles the rest of Slicer."""
+    return _STYLE.replace("#DentalWorkspace", scope)
+
+
+def _style() -> str:
     return f"""
 #DentalWorkspace, #DentalWorkspace QWidget {{
     background: {SURFACE};
@@ -222,7 +226,6 @@ def stylesheet() -> str:
 }}
 #DentalWorkspace QLabel {{ background: transparent; }}
 #DentalWorkspace QLabel[role="caption"] {{ color: {TEXT_3}; font-size: {SIZE_CAPTION}px; font-weight: 600; letter-spacing: 0.8px; }}
-#DentalWorkspace QPushButton[role="step"] {{ letter-spacing: 0.8px; }}
 #DentalWorkspace QLabel[role="label"] {{ color: {TEXT_2}; }}
 #DentalWorkspace QLabel[role="title"] {{ font-size: {SIZE_TITLE}px; font-weight: 600; }}
 #DentalWorkspace QLabel[role="case"] {{ font-size: {SIZE_TITLE + 1}px; font-weight: 600; }}
@@ -271,9 +274,16 @@ def stylesheet() -> str:
 }}
 
 #DentalWorkspace QPushButton[role="step"] {{
-    background: {BG}; border: none; border-bottom: 2px solid transparent; border-radius: 0;
-    color: {TEXT_3}; padding: 9px 0 7px 0; font-weight: 600; font-size: {SIZE_CAPTION + 1}px;
+    background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+    color: {TEXT_3}; padding: 16px 2px 14px 2px; font-weight: 600; font-size: {SIZE_BODY}px;
 }}
+#DentalWorkspace QFrame[role="topbar"] {{ background: {BG}; border-bottom: 1px solid {LINE}; }}
+#DentalWorkspace QFrame[role="topbar"] QLabel {{ background: transparent; }}
+#DentalWorkspace QFrame[role="siterow"] {{ background: transparent; border: none; border-left: 3px solid transparent;
+    border-bottom: 1px solid {LINE}; }}
+#DentalWorkspace QFrame[role="siterow"]:hover {{ background: {SURFACE_2}; }}
+#DentalWorkspace QFrame[role="siterow"][selected="true"] {{ background: {SURFACE_3}; border-left: 3px solid {ACCENT}; }}
+#DentalWorkspace QFrame[role="siterow"] QLabel {{ background: transparent; }}
 #DentalWorkspace QPushButton[role="step"]:hover {{ color: {TEXT_2}; }}
 #DentalWorkspace QPushButton[role="step"][state="done"] {{ color: {TEXT_2}; }}
 #DentalWorkspace QPushButton[role="step"][state="current"] {{ color: {TEXT}; border-bottom: 2px solid {ACCENT}; }}
@@ -305,3 +315,6 @@ def stylesheet() -> str:
 #DentalWorkspace QProgressBar {{ background: {SURFACE_2}; border: none; border-radius: 2px; max-height: 4px; }}
 #DentalWorkspace QProgressBar::chunk {{ background: {ACCENT}; border-radius: 2px; }}
 """
+
+
+_STYLE = _style()

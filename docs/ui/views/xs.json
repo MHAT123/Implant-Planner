@@ -1,0 +1,58 @@
+{
+  "36": {
+    "min_dist_implant_surface_to_canal_voxel_centres_mm": 3.77,
+    "min_dist_to_canal_voxel_edges_approx_mm": 3.52,
+    "nearest_canal_voxel_lps_mm": [
+      116.0,
+      72.5,
+      27.5
+    ],
+    "plan_reported_clearance_mm": 3.56,
+    "width_mm": 30.0,
+    "height_mm": 36.0,
+    "mm_per_px": 0.1,
+    "z_top_mm": 54.5,
+    "centre_lps": [
+      113.0,
+      72.5,
+      42.5
+    ],
+    "buccal_dir_lps": [
+      0.8409138488341995,
+      -0.5411690113438251,
+      0.0
+    ],
+    "slab_mm": 1.0,
+    "implant_col_px": 149.5,
+    "platform_row_px": 120.0,
+    "apex_row_px": 235.0
+  },
+  "46": {
+    "min_dist_implant_surface_to_canal_voxel_centres_mm": 3.394,
+    "min_dist_to_canal_voxel_edges_approx_mm": 3.144,
+    "nearest_canal_voxel_lps_mm": [
+      65.0,
+      70.5,
+      28.5
+    ],
+    "plan_reported_clearance_mm": 3.162,
+    "width_mm": 30.0,
+    "height_mm": 36.0,
+    "mm_per_px": 0.1,
+    "z_top_mm": 54.5,
+    "centre_lps": [
+      68.7715352931423,
+      69.52644780431636,
+      42.5
+    ],
+    "buccal_dir_lps": [
+      -0.807862120808289,
+      -0.5893715243911377,
+      0.0
+    ],
+    "slab_mm": 1.0,
+    "implant_col_px": 149.5,
+    "platform_row_px": 120.0,
+    "apex_row_px": 235.0
+  }
+}

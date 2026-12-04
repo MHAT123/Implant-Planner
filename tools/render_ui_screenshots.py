@@ -60,16 +60,17 @@ def plan_hooks(data):
                                           for d in (3.5, 3.75, 4.0, 4.3, 5.0) for l in (8, 10, 11.5, 13, 16)])
     h.provide("adjust", lambda case, fdi, move: next(i for i in plan if i.site_fdi == fdi))
     h.provide("import_checks", lambda case: [
-        ("cbct", "safe", "360 \u00d7 360 \u00d7 330, 0.5 mm voxels, evenly spaced, one patient."),
-        ("upper", "unmeasured", "Not added. The guide is then designed on the CBCT tooth surface."),
-        ("lower", "unmeasured", "Not added."),
-        ("xray", "unmeasured", "Not added."),
+        ("cbct", "safe", "360 \u00d7 360 \u00d7 330, 0.5 mm voxels, evenly spaced, one patient"),
+        ("lower:LR_quadrant.stl", "safe", "Q4, 47 to 41, aligned 0.08 mm"),
+        ("lower:LL_quadrant.stl", "caution", "Q3, 31 to 35, aligned 0.31 mm, check fit"),
+        ("xray", "unmeasured", "Not added"),
     ])
     return h
 
 
 CASES = [
     CaseSummary("IP-0142", "Sample CBCT", "2026-11-27", "CBCT 0.5 mm  \u00b7  360 \u00d7 360 \u00d7 330",
+                inputs={"lower": ["LR_quadrant.stl", "LL_quadrant.stl"]},
                 missing_teeth=(36, 46), sites=(36, 46), status="caution", stage="review"),
     CaseSummary("IP-0141", "D.O., 44 M", "2026-11-20", "CBCT 0.3 mm", sites=(11,), status="safe", stage="guide"),
     CaseSummary("IP-0139", "S.B., 67 F", "2026-11-12", "CBCT 0.4 mm", sites=(34, 35, 44, 45),
@@ -191,8 +192,22 @@ class Views(QtWidgets.QWidget):
                 pen.setStyle(QtCore.Qt.DashLine)
                 p.setPen(pen)
                 x = imp["x_px"]
-                p.drawLine(tf(x, 0), tf(x, imp["platform_row_px"] - 25))
+                p.drawLine(tf(x, 0), tf(x, imp["platform_row_px"] - 55))
                 p.drawLine(tf(x, imp["apex_row_px"] + 25), tf(x, P["height_px"]))
+            # site tags, as clinical mode labels each implant in the views (click to select)
+            f = QtGui.QFont("Inter")
+            f.setPixelSize(12)
+            f.setBold(True)
+            p.setFont(f)
+            for key, m in P["implants"].items():
+                c = tf(m["x_px"], m["platform_row_px"] - 40)
+                box = QtCore.QRectF(c.x() - 16, c.y() - 11, 32, 22)
+                sel = key == str(fdi)
+                p.setPen(QtCore.Qt.NoPen)
+                p.setBrush(QtGui.QColor(T.ACCENT if sel else "#E4E7EA"))
+                p.drawRoundedRect(box, 2, 2)
+                p.setPen(QtGui.QColor(T.BG))
+                p.drawText(box, int(QtCore.Qt.AlignCenter), key)
             scale_bar(p, tf, s, P["mm_per_px_x"], P["height_px"])
         self.v_pano.set("Panoramic", self.pano, pano_ov, "12 mm slab")
 
@@ -205,19 +220,25 @@ class Views(QtWidgets.QWidget):
                       "4 mm below platform")
 
 
-def window(views: QtWidgets.QWidget, panel: QtWidgets.QWidget):
+def window(views: QtWidgets.QWidget, ws):
+    """The Slicer window in clinical mode: top bar across, panel left, views right."""
     w = QtWidgets.QWidget()
     w.setStyleSheet(f"background: {T.BG};")
-    lay = QtWidgets.QHBoxLayout(w)
-    lay.setContentsMargins(0, 0, 0, 0)
-    lay.setSpacing(0)
-    panel.setFixedWidth(400)
-    lay.addWidget(panel)
+    col = QtWidgets.QVBoxLayout(w)
+    col.setContentsMargins(0, 0, 0, 0)
+    col.setSpacing(0)
+    col.addWidget(ws.detach_topbar())
+    row = QtWidgets.QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(0)
+    ws.setFixedWidth(380)
+    row.addWidget(ws)
     sep = QtWidgets.QFrame()
     sep.setFixedWidth(1)
     sep.setStyleSheet(f"background: {T.LINE};")
-    lay.addWidget(sep)
-    lay.addWidget(views, 1)
+    row.addWidget(sep)
+    row.addWidget(views, 1)
+    col.addLayout(row, 1)
     w.resize(1680, 1000)
     return w
 
@@ -251,7 +272,7 @@ def main():
     shot("1-cases")
     ws.open_case(CASES[0])
     ws.go("import")
-    ws.panels["import"].show_stages({"check": "safe", "segment": "safe", "register": "unmeasured", "plan": "safe"})
+    ws.panels["import"].show_stages({"check": "safe", "segment": "safe", "register": "caution", "plan": "safe"})
     shot("2-import")
     ws.go("review")
     ws.select_site(36)

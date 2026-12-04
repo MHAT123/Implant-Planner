@@ -30,6 +30,9 @@ viewer_layout      fn(layout_manager)                           None (installs v
 focus_site         fn(case, fdi)                                None (moves the views)
 =================  ===========================================  =========================
 
+import_checks may report one row per input ("upper") and/or one per file
+("upper:UR_quadrant.stl"); several partial STL scans per jaw are allowed.
+
 Step panels: ``HOOKS.panel("adjust", factory)`` replaces the built-in panel
 for a step with the module's own widget (factory(parent) -> QWidget).
 

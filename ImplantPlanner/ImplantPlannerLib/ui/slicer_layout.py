@@ -101,6 +101,7 @@ class ClinicalMode:
             lnode.AddLayoutDescription(LAYOUT_ID, LAYOUT_XML)
         lm.setLayout(LAYOUT_ID)
         self._style_views(lm)
+        link_views()
 
     def _style_views(self, lm):
         import slicer
@@ -141,3 +142,82 @@ class ClinicalMode:
 
 
 CLINICAL_MODE = ClinicalMode()
+
+
+# ----------------------------------------------------------------- navigation --
+
+def link_views():
+    """One cursor for every view: slice views are linked, the crosshair is shown,
+    and Shift + mouse move (or a click in Slicer's jump mode) moves every slice
+    to that point. Scroll still pages through slices in the view under the mouse."""
+    import slicer
+
+    crosshair = slicer.mrmlScene.GetFirstNodeByClass("vtkMRMLCrosshairNode")
+    if crosshair is not None:
+        crosshair.SetCrosshairMode(slicer.vtkMRMLCrosshairNode.ShowSmallBasic)
+        crosshair.SetCrosshairBehavior(slicer.vtkMRMLCrosshairNode.CenteredJumpSlice)
+        crosshair.SetCrosshairColor(*_rgb(T.ACCENT))
+    for node in slicer.util.getNodesByClass("vtkMRMLSliceCompositeNode"):
+        node.SetLinkedControl(True)
+        node.SetHotLinkedControl(True)
+    interaction = slicer.app.applicationLogic().GetInteractionNode()
+    interaction.SetCurrentInteractionMode(interaction.ViewTransform)
+
+
+def jump_to(lps):
+    """Centre every slice view and the crosshair on a point given in LPS mm."""
+    import slicer
+
+    ras = (-float(lps[0]), -float(lps[1]), float(lps[2]))
+    slicer.modules.markups.logic().JumpSlicesToLocation(ras[0], ras[1], ras[2], True)
+    crosshair = slicer.mrmlScene.GetFirstNodeByClass("vtkMRMLCrosshairNode")
+    if crosshair is not None:
+        crosshair.SetCrosshairRAS(*ras)
+    lm = slicer.app.layoutManager()
+    for i in range(lm.threeDViewCount):
+        try:  # turn the 3D view about the site; older Slicer builds lack cameraNode()
+            camera = lm.threeDWidget(i).threeDView().cameraNode()
+            if camera is not None:
+                camera.SetFocalPoint(*ras)
+        except AttributeError:
+            pass
+
+
+_TAGS = {"node": None, "observer": None}
+
+
+def show_site_tags(plan, on_click):
+    """Label every planned implant with its FDI number in the views; clicking a
+    label selects that site (on_click(fdi)). Replaces earlier tags."""
+    import slicer
+
+    node = _TAGS["node"]
+    if node is None or slicer.mrmlScene.GetNodeByID(node.GetID()) is None:
+        node = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsFiducialNode", "Implant sites")
+        node.SetHideFromEditors(True)
+        node.SetLocked(True)
+        d = node.GetDisplayNode()
+        d.SetSelectedColor(*_rgb(T.TEXT))
+        d.SetColor(*_rgb(T.TEXT))
+        d.SetActiveColor(*_rgb(T.ACCENT))
+        d.SetGlyphType(slicer.vtkMRMLMarkupsDisplayNode.Circle2D)
+        d.SetGlyphScale(1.5)
+        d.SetTextScale(3.5)
+        d.SetPropertiesLabelVisibility(False)
+        _TAGS["node"] = node
+    node.RemoveAllControlPoints()
+    fdis = []
+    for imp in plan:
+        x, y, z = imp.platform_lps
+        i = node.AddControlPoint(-x, -y, z, str(imp.site_fdi))
+        node.SetNthControlPointLocked(i, True)
+        fdis.append(imp.site_fdi)
+    if _TAGS["observer"] is not None:
+        node.RemoveObserver(_TAGS["observer"])
+
+    def clicked(caller, _event):
+        i = caller.GetDisplayNode().GetActiveControlPoint()
+        if 0 <= i < len(fdis):
+            on_click(fdis[i])
+
+    _TAGS["observer"] = node.AddObserver(slicer.vtkMRMLMarkupsNode.PointStartInteractionEvent, clicked)
