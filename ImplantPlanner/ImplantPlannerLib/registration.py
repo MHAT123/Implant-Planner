@@ -660,13 +660,14 @@ def merge_stls(paths: list[str | os.PathLike], dst: str | os.PathLike) -> None:
         f.write(rec.tobytes())
 
 
-def site_scan_support(scan_tris_lps: np.ndarray, platform_lps, axis_lps, radius_mm: float = 6.0) -> dict:
-    """How well a partial scan covers an implant site, for the guide.
+def site_scan_support(scan_tris_lps: np.ndarray, platform_lps, axis_lps, radius_mm: float = 12.0) -> dict:
+    """How well a scan covers an implant site, for the guide.
 
-    Looks at the scan around the implant platform in the plane across the implant axis.
-    Returns the distance from the platform axis to the nearest scan point and how many
-    of 8 directions around the site have scan surface within radius_mm (a guide needs
-    the scan on the site and on the teeth beside it).
+    Works in the plane across the implant axis. Returns the distance from the implant axis
+    to the nearest scan point, and the widest open arc (degrees) around the site with no
+    scan surface within radius_mm. A site between scanned teeth has scan on opposite sides
+    (open arc well under 180 degrees, or about 180 for a hole one tooth wide); a site
+    past the end of a partial scan has scan on one side only (open arc over 200 degrees).
     """
     pts = np.asarray(scan_tris_lps, dtype=np.float64).reshape(-1, 3)
     a = np.asarray(axis_lps, dtype=np.float64)
@@ -674,15 +675,19 @@ def site_scan_support(scan_tris_lps: np.ndarray, platform_lps, axis_lps, radius_
     rel = pts - np.asarray(platform_lps, dtype=np.float64)
     across = rel - np.outer(rel @ a, a)
     dist = np.linalg.norm(across, axis=1)
-    near = dist <= radius_mm + 6.0
+    near = dist <= radius_mm
     u = np.cross(a, [1.0, 0.0, 0.0] if abs(a[0]) < 0.9 else [0.0, 1.0, 0.0])
     u /= np.linalg.norm(u)
     v = np.cross(a, u)
-    ang = np.arctan2(across[near] @ v, across[near] @ u)
-    sectors = np.unique(np.floor((ang + np.pi) / (np.pi / 4)).astype(int) % 8)
+    ang = np.sort(np.degrees(np.arctan2(across[near] @ v, across[near] @ u)))
+    if len(ang) == 0:
+        open_arc = 360.0
+    else:
+        gaps = np.diff(np.concatenate([ang, [ang[0] + 360.0]]))
+        open_arc = float(gaps.max())
     return {
         "nearest_scan_mm": float(dist.min()) if len(dist) else float("inf"),
-        "directions_covered": int(len(sectors)),
+        "open_arc_deg": round(open_arc, 1),
     }
 
 

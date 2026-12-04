@@ -291,7 +291,7 @@ def design_guides(ctx: dict) -> dict:
 # Limits for "the scan covers this implant site" (partial scans).
 SITE_MAX_GAP_MM = 3.0  # scan surface (gum over the site) this close to the implant axis: covered
 SITE_MAX_HOLE_MM = 8.0  # or a hole in the scan over the site no wider than about one tooth...
-SITE_MIN_DIRECTIONS = 6  # ...with scan surface on at least 6 of 8 sides within 12 mm
+SITE_MAX_OPEN_ARC_DEG = 200.0  # ...with scan on opposite sides (no scan-free arc over 200 degrees within 12 mm)
 
 
 def _plan_within_scan(G, scan_path: str, plan_path: Path, out: Path):
@@ -317,13 +317,13 @@ def _plan_within_scan(G, scan_path: str, plan_path: Path, out: Path):
         # Covered when the scan has gum over the site, or surrounds it (a scan hole over
         # the site is fine: the guide fills holes from their rim).
         if sup["nearest_scan_mm"] <= SITE_MAX_GAP_MM or (
-            sup["nearest_scan_mm"] <= SITE_MAX_HOLE_MM and sup["directions_covered"] >= SITE_MIN_DIRECTIONS
+            sup["nearest_scan_mm"] <= SITE_MAX_HOLE_MM and sup["open_arc_deg"] <= SITE_MAX_OPEN_ARC_DEG
         ):
             keep.append(p)
         elif sup["nearest_scan_mm"] > SITE_MAX_HOLE_MM:
             outside.append((p.site_fdi, f"nearest scan surface {sup['nearest_scan_mm']:.0f} mm away"))
         else:
-            outside.append((p.site_fdi, f"scan on only {sup['directions_covered']} of 8 sides"))
+            outside.append((p.site_fdi, "the scan ends beside it, with no scan on the far side"))
     if not outside:
         return plan_path, []
     if not any(p.status != "not-possible" for p in keep):

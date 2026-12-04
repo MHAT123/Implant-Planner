@@ -222,9 +222,10 @@ for example "lower left (Q3)". Outputs go to `output/registration/`: one report 
 and text, with the 4x4 matrix), each accepted scan in CBCT LPS coordinates, and
 `<jaw>_scan_aligned_LPS.stl`, the merged scan the guide uses.
 
-**Guide with partial scans:** an implant whose site the scan does not reach (no scan surface
-within 3 mm of the implant axis, and not surrounded by scan on at least 6 of 8 sides within
-12 mm) gets no sleeve; the run names the site and asks for a scan that covers it.
+**Guide with partial scans:** an implant gets a sleeve only when the scan reaches its site:
+scan surface (gum) within 3 mm of the implant axis, or scan on opposite sides of it (no
+scan-free arc over 200 degrees within 12 mm, nearest scan within 8 mm). Otherwise the run
+names the site and asks for a scan that covers it and the teeth beside it.
 
 Tested on the 3D Slicer "PreDentalSurgery" sample CBCT (0.5 mm) with its DentalSegmentator labels:
 - simulated full-arch scans (smooth crown surface, fake gum strip, 0.05 mm noise, known transform

@@ -228,3 +228,16 @@ def test_partial_scan_alignment_is_deterministic():
     a, b = R.register_points(src, tgt), R.register_points(src.copy(), tgt.copy())
     assert np.array_equal(a.matrix, b.matrix)
     assert a.report.to_dict() == b.report.to_dict()
+
+
+def test_site_scan_support_between_teeth_and_past_the_end():
+    # scan points on a ring 8 mm around a vertical implant axis, with a 60 degree hole
+    ang = np.radians(np.arange(0, 360, 2.0))
+    ring = np.stack([8 * np.cos(ang), 8 * np.sin(ang), np.zeros_like(ang)], 1)
+    tris = np.repeat(ring[:, None, :], 3, axis=1)
+    inside = R.site_scan_support(tris[(np.degrees(ang) < 150) | (np.degrees(ang) > 210)], (0, 0, 0), (0, 0, 1))
+    assert inside["open_arc_deg"] < 70 and abs(inside["nearest_scan_mm"] - 8) < 1e-6
+    one_side = R.site_scan_support(tris[np.degrees(ang) < 90], (0, 0, 0), (0, 0, 1))
+    assert one_side["open_arc_deg"] > 260
+    none = R.site_scan_support(tris + [50, 0, 0], (0, 0, 0), (0, 0, 1))
+    assert none["open_arc_deg"] == 360.0 and none["nearest_scan_mm"] > 40
