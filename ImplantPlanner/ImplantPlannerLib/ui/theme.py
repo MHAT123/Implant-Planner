@@ -221,16 +221,24 @@ def stylesheet() -> str:
     font-size: {SIZE_BODY}px;
 }}
 #DentalWorkspace QLabel {{ background: transparent; }}
-#DentalWorkspace QLabel[role="caption"] {{ color: {TEXT_3}; font-size: {SIZE_CAPTION + 1}px; font-weight: 600; }}
+#DentalWorkspace QLabel[role="caption"] {{ color: {TEXT_3}; font-size: {SIZE_CAPTION}px; font-weight: 600; letter-spacing: 0.8px; }}
+#DentalWorkspace QPushButton[role="step"] {{ letter-spacing: 0.8px; }}
 #DentalWorkspace QLabel[role="label"] {{ color: {TEXT_2}; }}
 #DentalWorkspace QLabel[role="title"] {{ font-size: {SIZE_TITLE}px; font-weight: 600; }}
 #DentalWorkspace QLabel[role="case"] {{ font-size: {SIZE_TITLE + 1}px; font-weight: 600; }}
 #DentalWorkspace QLabel[role="display"] {{ font-size: {SIZE_DISPLAY}px; font-weight: 600; }}
 #DentalWorkspace QLabel[role="value"] {{ font-size: {SIZE_BODY}px; }}
+#DentalWorkspace QLabel[role="site"] {{ font-size: 28px; font-weight: 600; }}
+#DentalWorkspace QLabel[role="num"] {{ color: {TEXT}; font-size: {SIZE_BODY + 1}px; }}
+#DentalWorkspace QLabel[role="num"][flag="caution"] {{ color: {CAUTION}; font-weight: 600; }}
+#DentalWorkspace QLabel[role="num"][flag="violation"] {{ color: {VIOLATION}; font-weight: 600; }}
+#DentalWorkspace QLabel[role="num"][flag="unmeasured"] {{ color: {TEXT_3}; }}
+#DentalWorkspace QLabel[role="colhead"] {{ color: {TEXT_3}; font-size: {SIZE_CAPTION}px; font-weight: 600; }}
+#DentalWorkspace QLabel[role="rowsel"] {{ color: {TEXT}; font-weight: 600; }}
 #DentalWorkspace QLabel[role="hint"] {{ color: {TEXT_3}; font-size: {SIZE_CAPTION + 1}px; }}
 #DentalWorkspace QLabel[role="body"] {{ color: {TEXT}; }}
 #DentalWorkspace QLabel[role="notice"] {{ color: {TEXT_2}; background: {SURFACE_2}; border: 1px solid {LINE_STRONG};
-    border-radius: 6px; padding: 8px 10px; }}
+    border-radius: 2px; padding: 8px 10px; }}
 #DentalWorkspace QScrollArea {{ border: none; background: {SURFACE}; }}
 #DentalWorkspace QFrame[role="sec"] {{ background: {SURFACE}; border: none; border-bottom: 1px solid {LINE}; }}
 #DentalWorkspace QFrame[role="actions"] {{ background: {SURFACE}; border-top: 1px solid {LINE}; }}
@@ -241,13 +249,13 @@ def stylesheet() -> str:
 #DentalWorkspace QFrame[role="footer"] QLabel {{ background: {BG}; }}
 #DentalWorkspace QFrame[role="section"] {{ background: {SURFACE}; border: none; }}
 #DentalWorkspace QFrame[role="rule"] {{ background: {LINE}; max-height: 1px; min-height: 1px; border: none; }}
-#DentalWorkspace QFrame[role="row"] {{ background: {SURFACE_2}; border: 1px solid {LINE}; border-radius: 4px; }}
+#DentalWorkspace QFrame[role="row"] {{ background: {SURFACE_2}; border: 1px solid {LINE}; border-radius: 2px; }}
 #DentalWorkspace QFrame[role="row"] QLabel, #DentalWorkspace QFrame[role="row"] StatusMark {{ background: transparent; }}
 #DentalWorkspace QFrame[role="row"][selected="true"] {{ background: {SURFACE_3}; border: 1px solid {ACCENT}; }}
 
 #DentalWorkspace QPushButton {{
     background: {SURFACE_2}; color: {TEXT}; border: 1px solid {LINE_STRONG};
-    border-radius: 4px; padding: 6px 12px; min-height: 18px;
+    border-radius: 2px; padding: 6px 12px; min-height: 18px;
 }}
 #DentalWorkspace QPushButton:hover {{ background: {SURFACE_3}; }}
 #DentalWorkspace QPushButton:disabled {{ color: {TEXT_3}; border-color: {LINE}; }}
@@ -264,14 +272,14 @@ def stylesheet() -> str:
 
 #DentalWorkspace QPushButton[role="step"] {{
     background: {BG}; border: none; border-bottom: 2px solid transparent; border-radius: 0;
-    color: {TEXT_3}; padding: 10px 2px 8px 2px; font-weight: 500;
+    color: {TEXT_3}; padding: 9px 0 7px 0; font-weight: 600; font-size: {SIZE_CAPTION + 1}px;
 }}
 #DentalWorkspace QPushButton[role="step"]:hover {{ color: {TEXT_2}; }}
 #DentalWorkspace QPushButton[role="step"][state="done"] {{ color: {TEXT_2}; }}
 #DentalWorkspace QPushButton[role="step"][state="current"] {{ color: {TEXT}; border-bottom: 2px solid {ACCENT}; }}
 
 #DentalWorkspace QLineEdit, #DentalWorkspace QComboBox, #DentalWorkspace QDoubleSpinBox {{
-    background: {SURFACE_2}; border: 1px solid {LINE_STRONG}; border-radius: 4px;
+    background: {SURFACE_2}; border: 1px solid {LINE_STRONG}; border-radius: 2px;
     padding: 5px 8px; selection-background-color: {ACCENT}; selection-color: {ON_ACCENT};
 }}
 #DentalWorkspace QLineEdit:focus, #DentalWorkspace QComboBox:focus {{ border-color: {ACCENT}; }}
@@ -279,16 +287,16 @@ def stylesheet() -> str:
 
 #DentalWorkspace QTableWidget {{
     background: {SURFACE}; border: none; gridline-color: transparent;
-    selection-background-color: {SURFACE_3}; selection-color: {TEXT};
+    selection-background-color: {SURFACE_3};
 }}
 #DentalWorkspace QTableWidget QWidget {{ background: transparent; }}
-#DentalWorkspace QTableWidget::item {{ padding: 0 8px; border-bottom: 1px solid {LINE}; }}
+#DentalWorkspace QTableWidget::item {{ padding: 0 8px 0 0; border-bottom: 1px solid {LINE}; }}
 #DentalWorkspace QHeaderView::section {{
     background: {SURFACE}; color: {TEXT_3}; border: none; border-bottom: 1px solid {LINE_STRONG};
-    padding: 6px 8px; font-size: {SIZE_CAPTION}px; font-weight: 600;
+    padding: 4px 8px 4px 0; font-size: {SIZE_CAPTION}px; font-weight: 600; letter-spacing: 0.8px;
 }}
 #DentalWorkspace QScrollBar:vertical {{ background: transparent; width: 8px; }}
-#DentalWorkspace QScrollBar::handle:vertical {{ background: {LINE_STRONG}; border-radius: 4px; min-height: 24px; }}
+#DentalWorkspace QScrollBar::handle:vertical {{ background: {LINE_STRONG}; border-radius: 2px; min-height: 24px; }}
 #DentalWorkspace QScrollBar::add-line, #DentalWorkspace QScrollBar::sub-line {{ height: 0; }}
 #DentalWorkspace QCheckBox {{ spacing: 8px; background: transparent; }}
 #DentalWorkspace QCheckBox::indicator {{ width: 14px; height: 14px; border: 1px solid {LINE_STRONG}; border-radius: 3px; background: {SURFACE_2}; }}

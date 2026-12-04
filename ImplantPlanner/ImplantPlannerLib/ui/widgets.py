@@ -341,3 +341,98 @@ def legend_row(parent=None):
         lay.addWidget(StatusMark(status, T.STATUS_WORD[status]))
     lay.addStretch(1)
     return w
+
+
+class FdiChart(qt.QWidget):
+    """The dental cross (Zsigmondy layout) with FDI numbers, as written in a chart:
+
+        18 17 16 15 14 13 12 11 | 21 22 23 24 25 26 27 28
+        ------------------------+------------------------
+        48 47 46 45 44 43 42 41 | 31 32 33 34 35 36 37 38
+
+    Present teeth are plain, missing teeth dimmed, implant sites set solid.
+    A site that is not clear is filled amber or red and carries its shape, so
+    the chart reads without colour too. Click a site to select it.
+    """
+
+    def __init__(self, parent=None, on_select=None):
+        super().__init__(parent)
+        self.states = {}
+        self.site_status = {}
+        self.selected = None
+        self.on_select = on_select
+        self.setMinimumHeight(64)
+        self.setMaximumHeight(64)
+        self.setMouseTracking(True)
+
+    def setData(self, states, site_status):
+        self.states = dict(states)
+        self.site_status = dict(site_status)
+        self.update()
+
+    def select(self, fdi):
+        self.selected = fdi
+        self.update()
+
+    def _cells(self):
+        w, h = _size(self)
+        mid = 10.0
+        cw = (w - mid) / 16.0
+        ch = 26.0
+        out = {}
+        for row, teeth in enumerate((UPPER, LOWER)):
+            y = 4 + row * (ch + 4)
+            for i, n in enumerate(teeth):
+                x = i * cw + (mid if i >= 8 else 0)
+                out[n] = qt.QRectF(x + 1, y, cw - 2, ch)
+        return out, cw, ch, mid
+
+    def mousePressEvent(self, e):
+        cells = self._cells()[0]
+        for n, r in cells.items():
+            if r.contains(qt.QPointF(e.pos().x(), e.pos().y())) and self.states.get(n) == "site":
+                self.select(n)
+                if self.on_select:
+                    self.on_select(n)
+                return
+
+    def paintEvent(self, _e):
+        w, h = _size(self)
+        p = qt.QPainter(self)
+        p.setRenderHint(qt.QPainter.Antialiasing)
+        cells, cw, ch, mid = self._cells()
+        f = qt.QFont(_prop(self, "font"))
+        f.setPixelSize(12)
+        p.setFont(f)
+        # the cross
+        p.setPen(qt.QPen(colour(T.LINE_STRONG), 1.0))
+        cx = 8 * cw + mid / 2
+        p.drawLine(qt.QPointF(cx, 2), qt.QPointF(cx, h - 2))
+        p.drawLine(qt.QPointF(0, 4 + ch + 2), qt.QPointF(w, 4 + ch + 2))
+        for n, r in cells.items():
+            state = self.states.get(n, "present")
+            if state == "site":
+                st = self.site_status.get(n, "unmeasured")
+                fill = T.TEXT if st in ("safe", "unmeasured") else T.STATUS_COLOUR[st]
+                p.setPen(qt.Qt.NoPen)
+                p.setBrush(colour(fill))
+                p.drawRect(r.adjusted(1, 2, -1, -2))
+                if n == self.selected:
+                    p.setPen(qt.QPen(colour(T.ACCENT), 2.0))
+                    p.setBrush(qt.Qt.NoBrush)
+                    p.drawRect(r.adjusted(-0.5, 0, 0.5, 0))
+                bold = qt.QFont(f)
+                bold.setBold(True)
+                p.setFont(bold)
+                p.setPen(colour(T.BG))
+                text = str(n)
+                p.drawText(r, int(qt.Qt.AlignCenter), text)
+                p.setFont(f)
+            else:
+                p.setPen(colour(T.TEXT_2 if state == "present" else T.LINE_STRONG))
+                p.drawText(r, int(qt.Qt.AlignCenter), str(n))
+                if state == "missing":
+                    p.setPen(qt.QPen(colour(T.TEXT_3), 1.0))
+                    y = r.center().y()
+                    p.drawLine(qt.QPointF(r.left() + 4, y), qt.QPointF(r.right() - 4, y))
+        p.end()

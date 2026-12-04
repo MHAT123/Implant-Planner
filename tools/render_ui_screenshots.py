@@ -79,28 +79,23 @@ CASES = [
 
 
 class View(QtWidgets.QFrame):
-    """A view the way ui/slicer_layout.py styles Slicer's: thin label bar, black canvas."""
+    """A view the way ui/slicer_layout.py styles Slicer's: black canvas, annotations in the corners."""
 
     def __init__(self, title, corner=("", "", "", "")):
         super().__init__()
-        self.setStyleSheet(f"View {{ background: #000; border: 1px solid {T.LINE}; border-radius: 4px; }}")
+        self.setStyleSheet(f"View {{ background: #000; border: 1px solid {T.LINE}; }}")
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(1, 1, 1, 1)
-        lay.setSpacing(0)
-        self.bar = QtWidgets.QLabel(title)
-        self.bar.setFixedHeight(28)
-        self.bar.setStyleSheet(f"background: {T.SURFACE}; color: {T.TEXT_2}; border: none; border-bottom: 1px solid "
-                               f"{T.LINE}; padding-left: 10px; font-family: Inter; font-size: 12px; font-weight: 600;")
-        lay.addWidget(self.bar)
+        self.title, self.sub = title, ""
         self.image = QtGui.QImage()
-        self.overlay = None  # fn(painter, transform)
+        self.overlay = None
         self.corner = corner
         self.canvas = QtWidgets.QWidget()
         self.canvas.paintEvent = self._paint
         lay.addWidget(self.canvas, 1)
 
-    def set(self, title, image, overlay=None):
-        self.bar.setText(title)
+    def set(self, title, image, overlay=None, sub=""):
+        self.title, self.sub = title, sub
         self.image = image
         self.overlay = overlay
         self.canvas.update()
@@ -120,13 +115,18 @@ class View(QtWidgets.QFrame):
         f = QtGui.QFont("Inter")
         f.setPixelSize(11)
         f.setBold(True)
+        f.setLetterSpacing(QtGui.QFont.AbsoluteSpacing, 0.8)
+        p.setFont(f)
+        p.setPen(QtGui.QColor(T.TEXT))
+        p.drawText(r.adjusted(10, 8, 0, 0), int(QtCore.Qt.AlignLeft | QtCore.Qt.AlignTop), self.title.upper())
+        f.setBold(False)
         p.setFont(f)
         p.setPen(QtGui.QColor(T.TEXT_2))
+        p.drawText(r.adjusted(0, 8, -10, 0), int(QtCore.Qt.AlignRight | QtCore.Qt.AlignTop), self.sub)
         top, right, bottom, left = self.corner
-        p.drawText(r.adjusted(0, 6, 0, 0), int(QtCore.Qt.AlignHCenter | QtCore.Qt.AlignTop), top)
-        p.drawText(r.adjusted(0, 0, -8, 0), int(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter), right)
-        p.drawText(r.adjusted(0, 0, 0, -6), int(QtCore.Qt.AlignHCenter | QtCore.Qt.AlignBottom), bottom)
-        p.drawText(r.adjusted(8, 0, 0, 0), int(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter), left)
+        p.drawText(r.adjusted(0, 0, -10, 0), int(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter), right)
+        p.drawText(r.adjusted(10, 0, 0, 0), int(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter), left)
+        p.drawText(r.adjusted(0, 8, 0, 0), int(QtCore.Qt.AlignHCenter | QtCore.Qt.AlignTop), top)
         p.end()
 
 
@@ -143,8 +143,10 @@ def polys(p, tf, items, fill, stroke):
 def scale_bar(p, tf, s, px_mm, h):
     L = 10 / px_mm
     a, b = tf(8, h - 10), tf(8 + L, h - 10)
-    p.setPen(QtGui.QPen(QtGui.QColor(T.TEXT_2), 2))
+    p.setPen(QtGui.QPen(QtGui.QColor(T.TEXT_2), 1))
     p.drawLine(a, b)
+    for x in (a.x(), b.x()):
+        p.drawLine(QtCore.QPointF(x, a.y() - 3), QtCore.QPointF(x, a.y() + 3))
     p.drawText(QtCore.QPointF(a.x(), a.y() - 6), "10 mm")
 
 
@@ -174,7 +176,7 @@ class Views(QtWidgets.QWidget):
         if not img3d.isNull():
             w, h = img3d.width(), img3d.height()
             img3d = img3d.copy(int(w * 0.12), int(h * 0.22), int(w * 0.76), int(h * 0.58))
-        self.v_3d.set("3D  \u00b7  bone, teeth, canal, implants", img3d)
+        self.v_3d.set("3D", img3d)
 
     def tile(self, img, meta, i):
         x, y = (i % meta["cols"]) * meta["w"], (i // meta["cols"]) * meta["h"]
@@ -193,21 +195,21 @@ class Views(QtWidgets.QWidget):
             pen.setStyle(QtCore.Qt.DashLine)
             p.setPen(pen)
             p.drawLine(tf(x, 0), tf(x, P["h"]))
-        self.v_pano.set("Panoramic  \u00b7  12 mm slab", self.pano, pano_ov)
+        self.v_pano.set("Panoramic", self.pano, pano_ov, "12 mm slab")
 
         def xs_ov(p, tf, s):
             sl = X["slices"][i]
             polys(p, tf, sl["canal"], ("#F2C14E", 0.18), "#F2C14E")
             polys(p, tf, sl["implants"], ("#C9D1D9", 0.55), "#E4E7EA")
             scale_bar(p, tf, s, X["px"], X["h"])
-        self.v_xs.set(f"Cross-section  \u00b7  site {fdi}", self.tile(self.xs, X, i), xs_ov)
+        self.v_xs.set(f"Cross-section  {fdi}", self.tile(self.xs, X, i), xs_ov, f"{i * X['step_mm']:.0f} mm along arch")
 
         def ax_ov(p, tf, s):
             sl = A["slices"][j]
             polys(p, tf, sl["canal"], ("#F2C14E", 0.18), "#F2C14E")
             polys(p, tf, sl["implants"], ("#C9D1D9", 0.55), "#E4E7EA")
             scale_bar(p, tf, s, A["px"], A["h"])
-        self.v_ax.set(f"Axial  \u00b7  level of site {fdi}", self.tile(self.ax, A, j), ax_ov)
+        self.v_ax.set(f"Axial  {fdi}", self.tile(self.ax, A, j), ax_ov, "platform level")
 
 
 def window(views: QtWidgets.QWidget, panel: QtWidgets.QWidget):
@@ -216,7 +218,7 @@ def window(views: QtWidgets.QWidget, panel: QtWidgets.QWidget):
     lay = QtWidgets.QHBoxLayout(w)
     lay.setContentsMargins(0, 0, 0, 0)
     lay.setSpacing(0)
-    panel.setFixedWidth(460)
+    panel.setFixedWidth(400)
     lay.addWidget(panel)
     sep = QtWidgets.QFrame()
     sep.setFixedWidth(1)
