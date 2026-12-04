@@ -1,0 +1,26 @@
+{
+  "arc_length_mm": 136.38740792190438,
+  "mm_per_px_x": 0.1,
+  "mm_per_px_y": 0.1,
+  "z_top_mm": 69.0,
+  "z_bottom_mm": 9.0,
+  "width_px": 1364,
+  "height_px": 601,
+  "note": "row 0 = z_top (superior); column 0 = arc start at patient right; slab +-6 mm, 0.7*mean+0.3*max",
+  "implants": {
+    "36": {
+      "x_px": 1001,
+      "arc_mm": 100.10000000000001,
+      "platform_row_px": 265.0,
+      "apex_row_px": 380.0,
+      "offset_from_arch_mm": 2.1514788577311785
+    },
+    "46": {
+      "x_px": 394,
+      "arc_mm": 39.400000000000006,
+      "platform_row_px": 265.0,
+      "apex_row_px": 380.0,
+      "offset_from_arch_mm": 1.7843561705057223
+    }
+  }
+}

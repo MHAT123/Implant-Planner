@@ -1,0 +1,28 @@
+{
+  "36": {
+    "z_mm": 38.5,
+    "x0_mm": 39.5,
+    "y0_mm": 39.5,
+    "mm_per_px": 0.1,
+    "width_px": 1021,
+    "height_px": 791,
+    "implant_diameter_at_level_mm": 4.373913043478261,
+    "implant_centre_px": [
+      735.0,
+      330.0
+    ]
+  },
+  "46": {
+    "z_mm": 38.5,
+    "x0_mm": 39.5,
+    "y0_mm": 39.5,
+    "mm_per_px": 0.1,
+    "width_px": 1021,
+    "height_px": 791,
+    "implant_diameter_at_level_mm": 4.373913043478261,
+    "implant_centre_px": [
+      292.71535293142307,
+      300.2644780431636
+    ]
+  }
+}
