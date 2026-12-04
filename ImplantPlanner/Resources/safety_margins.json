@@ -1,0 +1,8 @@
+{
+  "_comment": "Minimum distances in millimetres, approved by Mohammad on 2026-12-03. Every plan is checked against these.",
+  "mandibular_canal_mm": 2.0,
+  "adjacent_root_mm": 1.5,
+  "between_implants_mm": 3.0,
+  "buccal_bone_mm": 1.0,
+  "lingual_bone_mm": 1.0
+}
