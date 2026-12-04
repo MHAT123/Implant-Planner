@@ -55,6 +55,7 @@ class HeadlessInputs:
     lower_stl: str = ""
     xray: str = ""
     export_stl: bool = True
+    sites: list[str] = field(default_factory=list)  # "FDI:x,y,z" in LPS mm
 
 
 @dataclass
@@ -245,7 +246,9 @@ def safe_name(name: str) -> str:
 # Each entry: (key, module, function). The function is called as fn(context) with a dict
 # {"image", "labels", "geometry", "output_folder", "inputs", "results"} and returns a
 # JSON-serialisable dict. Missing modules are reported as "not installed", not as errors.
-STAGES: list[tuple[str, str, str]] = []
+STAGES: list[tuple[str, str, str]] = [
+    ("implant_planning", ".headless_stages", "plan_implants"),
+]
 
 
 def run_stages(context: dict[str, Any], log: Callable[[str], None]) -> dict[str, Any]:

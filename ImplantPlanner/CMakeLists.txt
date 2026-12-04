@@ -13,6 +13,16 @@ set(MODULE_PYTHON_SCRIPTS
   ${MODULE_NAME}Lib/arch.py
   ${MODULE_NAME}Lib/reformat.py
   ${MODULE_NAME}Lib/measure.py
+  ${MODULE_NAME}Lib/headless.py
+  ${MODULE_NAME}Lib/headless_stages.py
+  ${MODULE_NAME}Lib/metrics.py
+  ${MODULE_NAME}Lib/registration.py
+  ${MODULE_NAME}Lib/registration_slicer.py
+  ${MODULE_NAME}Lib/xray_display.py
+  ${MODULE_NAME}Lib/xray_import.py
+  ${MODULE_NAME}Lib/guide.py
+  ${MODULE_NAME}Lib/implant_library.py
+  ${MODULE_NAME}Lib/placement.py
   ${MODULE_NAME}Lib/ui/__init__.py
   ${MODULE_NAME}Lib/ui/theme.py
   ${MODULE_NAME}Lib/ui/hooks.py
@@ -24,6 +34,8 @@ set(MODULE_PYTHON_SCRIPTS
 
 set(MODULE_PYTHON_RESOURCES
   Resources/safety_margins.json
+  Resources/neodent_gm_helix.json
+  Resources/guide_sleeves.json
   )
 
 slicerMacroBuildScriptedModule(

@@ -4,6 +4,5 @@ pydicom>=3
 SimpleITK
 pytest
 pillow
-scipy
 scikit-image
 trimesh

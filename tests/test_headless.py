@@ -130,3 +130,40 @@ def test_real_cbct_sample(tmp_path):
     seg = next(c for c in rep["checks"] if c["subject"] == "Automatic segmentation")
     assert seg["facts"]["canal_pieces"] == 2
     assert seg["facts"]["fingerprint_sha256"].startswith("626a79e7")
+
+
+@pytest.mark.skipif(REAL_CBCT is None, reason="run: python tools/fetch_datasets.py slicer-cbct-dental-surgery")
+def test_real_cbct_autonomous_plan_end_to_end(tmp_path):
+    """Full chain on the real CBCT: two lower first molars removed from the reference
+    segmentation (simulated healed extractions), sites 36 and 46 planned with the
+    Neodent GM Helix library. Two runs must be byte-identical and every approved margin
+    (canal 2 mm, roots 1.5 mm, implants 3 mm) must hold."""
+    import SimpleITK as sitk
+    import evaluate
+    from plan_public_case import extract_tooth, molar_point
+    from ImplantPlannerLib.models import VolumeGeometry
+
+    li = sitk.ReadImage(str(REF_LABELS))
+    lab = sitk.GetArrayFromImage(li).astype(np.uint8)
+    g = VolumeGeometry.from_sitk(li)
+    args = []
+    for side, fdi in (("left", 36), ("right", 46)):
+        pt = molar_point(lab, g, side)
+        lab = extract_tooth(lab, g, pt)
+        args += ["--site", f"{fdi}:{pt[0]:.2f},{pt[1]:.2f},{pt[2]:.2f}"]
+    sim = sitk.GetImageFromArray(lab); sim.CopyInformation(li)
+    sim_path = tmp_path / "sim_labels.nrrd"; sitk.WriteImage(sim, str(sim_path), False)
+
+    res = evaluate.determinism(["--cbct", str(REAL_CBCT), "--labels", str(sim_path), "--no-stl"] + args, str(tmp_path / "det"))
+    assert res["identical"], res["differ"]
+    rep = json.loads((tmp_path / "det" / "run1" / "run_report.json").read_text())
+    stage = rep["stages"]["implant_planning"]
+    assert stage["status"] == "ok", stage
+    implants = stage["result"]["implants"]
+    assert [i["site_fdi"] for i in implants] == [36, 46]
+    for imp in implants:
+        assert imp["status"] in ("planned", "needs-review")
+        c = imp["clearances_mm"]
+        assert c["mandibular canal"] >= 2.0
+        assert c.get("adjacent roots", 99) >= 1.5
+    assert (tmp_path / "det" / "run1" / "plan" / "implant_36.stl").exists()

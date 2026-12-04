@@ -27,12 +27,14 @@ def main(argv=None) -> int:
     ap.add_argument("--upper-stl", default="")
     ap.add_argument("--lower-stl", default="")
     ap.add_argument("--xray", default="")
+    ap.add_argument("--site", action="append", default=[], metavar="FDI:x,y,z",
+                    help="implant site (LPS mm point over the gap); repeat for several")
     ap.add_argument("--no-stl", action="store_true", help="skip STL export (faster)")
     a = ap.parse_args(argv)
     res = run(HeadlessInputs(
         cbct=a.cbct, output_folder=a.output, labels=a.labels, nnunet_model=a.nnunet_model,
         device=a.device, upper_stl=a.upper_stl, lower_stl=a.lower_stl, xray=a.xray,
-        export_stl=not a.no_stl,
+        export_stl=not a.no_stl, sites=a.site,
     ))
     return 0 if res.ok else 1
 

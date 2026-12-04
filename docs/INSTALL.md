@@ -52,6 +52,16 @@ curl -L -o weights.zip https://github.com/gaudot/SlicerDentalSegmentator/release
 python tools/run_pipeline.py --cbct "D:\Scans\Patient1\DICOM" --nnunet-model model -o out
 ```
 
+To plan implants automatically, add one `--site` per gap: the FDI tooth number and any point over
+the gap in DICOM patient millimetres (Slicer shows RAS; flip the sign of the first two numbers):
+
+```
+python tools/run_pipeline.py --cbct scan --labels seg.nii.gz -o out --site 36:113,72.5,43.5 --site 46:68.5,70.5,43.5
+```
+
+This writes `out/plan/` with the Neodent GM Helix plan (`plan_lower.json`, ready for the surgical guide
+step), one STL per implant and `safety_report.txt` with every margin.
+
 Add `--device cuda` with an NVIDIA card (`--device mps` on Apple Silicon).
 
 ### Checking it is deterministic
