@@ -98,3 +98,32 @@ def test_one_quadrant_scan_guides_only_the_site_it_covers(split_case, tmp_path):
     aligned = read_stl(tmp_path / "solo" / "registration" / "lower_scan_aligned_LPS.stl").reshape(-1, 3)
     expect = transform_points(np.array(truth["scan_to_cbct"]), src)
     assert np.abs(aligned - expect).max() < 0.25
+
+
+@needs_data
+def test_scan_with_deep_gum_and_vestibule_aligns(tmp_path):
+    """A stand-in scan reaching 17 mm below the crown tops all along the arch (gum and
+    vestibule over the bone): more non-tooth than tooth surface. Before the tight final
+    pass this took about 95 s and landed 0.7 mm off; now it must be within 0.2 mm."""
+    import SimpleITK as sitk
+
+    import make_demo_case
+    from ImplantPlannerLib.guide import write_binary_stl
+    from ImplantPlannerLib.models import VolumeGeometry
+    from ImplantPlannerLib.registration import register_stl_to_cbct, transform_points
+    from ImplantPlannerLib.stl_check import read_stl
+
+    case = tmp_path / "gum"
+    make_demo_case.main(REAL_CBCT, REF_LABELS, case)
+    truth = json.loads((case / "truth.json").read_text())
+    img = sitk.ReadImage(str(case / "segmentation_labels.nii.gz"))
+    lab, geom = sitk.GetArrayFromImage(img), VolumeGeometry.from_sitk(img)
+    verts, faces = make_demo_case.scan_surface(lab, geom, depth_vox=34, drop_lowest_pct=0.0)
+    to_scan = np.linalg.inv(np.array(truth["scan_to_cbct"]))
+    write_binary_stl(case / "gum_scan.stl", transform_points(to_scan, verts), faces, header="deep gum")
+    res = register_stl_to_cbct(case / "gum_scan.stl", lab, geom, "lower")
+    src = read_stl(case / "gum_scan.stl").reshape(-1, 3)
+    err = np.linalg.norm(res.apply(src) - transform_points(np.array(truth["scan_to_cbct"]), src), axis=1)
+    print("deep gum:", res.report.codes(), f"rms {res.rms_mm:.3f}", f"TRE max {err.max():.3f}", res.report.facts["search_stages"])
+    assert res.ok, res.report.to_text()
+    assert err.max() < 0.2

@@ -28,7 +28,8 @@ from ImplantPlannerLib.models import VolumeGeometry  # noqa: E402
 from ImplantPlannerLib.registration import rigid_matrix, rotation_about, transform_points  # noqa: E402
 
 
-def scan_surface(lab: np.ndarray, geom: VolumeGeometry, gaps_lps=()) -> tuple[np.ndarray, np.ndarray]:
+def scan_surface(lab: np.ndarray, geom: VolumeGeometry, gaps_lps=(), depth_vox: int = 22,
+                 drop_lowest_pct: float = 30.0) -> tuple[np.ndarray, np.ndarray]:
     """Occlusal-facing surface of lower crowns plus the upper crest, in LPS mm. Over each
     healed gap the surface reaches down to the crest, as the gum does on a real scan."""
     teeth = lab == 4
@@ -37,7 +38,7 @@ def scan_surface(lab: np.ndarray, geom: VolumeGeometry, gaps_lps=()) -> tuple[np
     top = int(zs.max())
     m = ndimage.binary_closing(teeth | (lab == 2), iterations=1) & near
     keep = np.zeros(lab.shape, bool)
-    keep[top - 22:] = True  # crowns and upper crest (about 11 mm at 0.5 mm voxels)
+    keep[top - depth_vox:] = True  # crowns and upper crest (22 voxels: about 11 mm at 0.5 mm)
     yy, xx = np.indices(lab.shape[1:])
     for g in gaps_lps:  # 8 mm around each gap: down to 17 mm below the crown tops
         i, j, _ = geom.lps_to_ijk(g)
@@ -51,7 +52,7 @@ def scan_surface(lab: np.ndarray, geom: VolumeGeometry, gaps_lps=()) -> tuple[np
     n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
     nz = n[:, 2] / (np.linalg.norm(n, axis=1) + 1e-9)
     c = tri.mean(1)
-    keep = (c[:, 2] > np.percentile(c[:, 2], 30)) & (nz > -0.2)
+    keep = (c[:, 2] >= np.percentile(c[:, 2], drop_lowest_pct)) & (nz > -0.2)
     ff = faces[keep]
     u, inv = np.unique(ff, return_inverse=True)
     return lps[u], inv.reshape(-1, 3)
