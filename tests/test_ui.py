@@ -40,6 +40,18 @@ def test_clearances_fixed_order_and_worst():
     assert cl[0].text == "5.9 mm" and cl[2].text == "n/a"
 
 
+def test_placement_engine_keys_are_understood():
+    # keys exactly as placement.evaluate() writes them
+    measured = {"mandibular canal": 3.56, "adjacent roots": 1.637, "bone wall": 1.2,
+                "bone below apex": 1.925, "nearest implant": 39.3}
+    cl = {c.key: c for c in T.clearances_for(measured)}
+    assert all(c.value_mm is not None for c in cl.values())
+    assert cl["adjacent roots"].status == "caution" and cl["adjacent roots"].minimum_mm == 1.5
+    assert cl["bone wall"].minimum_mm == 1.0 and cl["nearest implant"].minimum_mm == 3.0
+    # aliases fold in and the smaller value wins
+    assert T.normalise({"buccal bone": 1.4, "lingual bone": 0.9})["bone wall"] == 0.9
+
+
 def test_every_status_has_shape_word_and_colour():
     for s in ("safe", "caution", "violation", "unmeasured"):
         assert T.STATUS_SHAPE[s] and T.STATUS_WORD[s] and T.STATUS_COLOUR[s].startswith("#")
@@ -87,8 +99,19 @@ def test_workspace_renders_offscreen(tmp_path):
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
     import render_ui_screenshots as r
 
+    data = {"plan": {"implants": [
+        {"site_fdi": 36, "spec": {"system": "Neodent GM Helix", "reference": "109.955", "diameter_mm": 5.0,
+         "length_mm": 11.5, "apex_diameter_mm": 3.2, "platform_diameter_mm": 5.0},
+         "platform_lps": [113, 72.5, 42.5], "apex_lps": [113, 72.5, 31], "status": "planned",
+         "clearances_mm": {"mandibular canal": 3.56, "adjacent roots": 2.3},
+         "findings": [], "reason": "Neodent GM Helix 5 x 11.5 mm: widest that fits."},
+        {"site_fdi": 25, "spec": {"system": "Neodent GM Helix", "reference": "", "diameter_mm": 3.5,
+         "length_mm": 10, "apex_diameter_mm": 2.5, "platform_diameter_mm": 3.5},
+         "platform_lps": [80, 60, 70], "apex_lps": [80, 60, 80], "status": "needs-review",
+         "clearances_mm": {"adjacent roots": 1.2}, "findings": [], "reason": ""}]}}
+
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    ws = r.DentalWorkspace(cases=r.CASES, hooks=r.demo_hooks())
+    ws = r.DentalWorkspace(cases=r.CASES, hooks=r.plan_hooks(data))
     ws.resize(480, 1000)
     ws.show()
     ws.open_case(r.CASES[0])
@@ -96,6 +119,10 @@ def test_workspace_renders_offscreen(tmp_path):
         ws.go(step)
         app.processEvents()
         assert not ws.grab().isNull()
-    # violation at site 25 blocks guide export
+    ws.go("review")
+    ws.step_site(+1)
+    assert ws.selected_fdi in (25, 36)
+    # a site below a minimum blocks accepting the plan and exporting the guide
+    assert not ws.panels["review"].accept_btn.isEnabled()
     ws.go("guide")
     assert not ws.panels["guide"].export_btn.isEnabled()

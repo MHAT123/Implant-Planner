@@ -81,13 +81,23 @@ STATUS_COLOUR = {"safe": SAFE, "caution": CAUTION, "violation": VIOLATION, "unme
 STATUS_SHAPE = {"safe": "circle", "caution": "triangle", "violation": "square", "unmeasured": "ring"}
 STATUS_WORD = {"safe": "Clear", "caution": "Close", "violation": "Too close", "unmeasured": "Not measured"}
 
-# Clearance key -> (margin key in safety_margins.json, label shown to the clinician).
+# Clearance keys, in display order, as the placement engine writes them into
+# PlannedImplant.clearances_mm -> (minimum: margin key in safety_margins.json or
+# a fixed mm value, full label, short label for tables).
 CLEARANCES = {
-    "mandibular canal": ("mandibular_canal_mm", "Canal"),
-    "adjacent root": ("adjacent_root_mm", "Root"),
-    "adjacent implant": ("between_implants_mm", "Implant"),
-    "buccal bone": ("buccal_bone_mm", "Buccal"),
-    "lingual bone": ("lingual_bone_mm", "Lingual"),
+    "mandibular canal": ("mandibular_canal_mm", "Mandibular canal", "Canal"),
+    "adjacent roots": ("adjacent_root_mm", "Adjacent roots", "Root"),
+    "nearest implant": ("between_implants_mm", "Nearest implant", "Implant"),
+    "bone wall": ("bone_wall_mm", "Bone wall", "Wall"),
+    "bone below apex": (1.0, "Bone below apex", "Apex"),
+}
+# Older or alternative names, folded into the keys above (the smaller value wins).
+ALIASES = {
+    "adjacent root": "adjacent roots",
+    "adjacent implant": "nearest implant",
+    "between implants": "nearest implant",
+    "buccal bone": "bone wall",
+    "lingual bone": "bone wall",
 }
 
 # Within this many mm above the approved minimum the value is "Close":
@@ -112,10 +122,31 @@ def load_margins(path: Optional[Path] = None) -> dict[str, float]:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return margins
-    for key in margins:
+    for key in list(margins):
         if isinstance(data.get(key), (int, float)):
             margins[key] = float(data[key])
     return margins
+
+
+def minimum_for(key: str, margins: dict[str, float]) -> float:
+    rule = CLEARANCES[key][0]
+    if isinstance(rule, (int, float)):
+        return float(rule)
+    if rule == "bone_wall_mm":
+        return min(margins.get("buccal_bone_mm", 1.0), margins.get("lingual_bone_mm", 1.0))
+    return margins[rule]
+
+
+def normalise(measured: dict[str, float]) -> dict[str, float]:
+    """Map any known key spelling onto CLEARANCES keys; keep the smallest value."""
+    out: dict[str, float] = {}
+    for k, v in (measured or {}).items():
+        if v is None:
+            continue
+        key = ALIASES.get(k, k)
+        if key in CLEARANCES:
+            out[key] = min(out.get(key, float("inf")), float(v))
+    return out
 
 
 @dataclass(frozen=True)
@@ -125,6 +156,7 @@ class Clearance:
     value_mm: Optional[float]
     minimum_mm: float
     status: Status
+    short: str = ""     # "Canal", for table headers
 
     @property
     def text(self) -> str:
@@ -158,11 +190,12 @@ def classify(value_mm: Optional[float], minimum_mm: float, band_mm: float = CAUT
 def clearances_for(measured: dict[str, float], margins: Optional[dict[str, float]] = None) -> list[Clearance]:
     """Every known clearance in a fixed order, measured or not."""
     margins = margins or load_margins()
+    measured = normalise(measured)
     out = []
-    for key, (margin_key, label) in CLEARANCES.items():
+    for key, (_rule, label, short) in CLEARANCES.items():
         value = measured.get(key)
-        minimum = margins[margin_key]
-        out.append(Clearance(key, label, value, minimum, classify(value, minimum)))
+        minimum = minimum_for(key, margins)
+        out.append(Clearance(key, label, value, minimum, classify(value, minimum), short))
     return out
 
 
@@ -188,21 +221,28 @@ def stylesheet() -> str:
     font-size: {SIZE_BODY}px;
 }}
 #DentalWorkspace QLabel {{ background: transparent; }}
-#DentalWorkspace QLabel[role="caption"] {{ color: {TEXT_3}; font-size: {SIZE_CAPTION}px; letter-spacing: 0.6px; }}
+#DentalWorkspace QLabel[role="caption"] {{ color: {TEXT_3}; font-size: {SIZE_CAPTION + 1}px; font-weight: 600; }}
 #DentalWorkspace QLabel[role="label"] {{ color: {TEXT_2}; }}
 #DentalWorkspace QLabel[role="title"] {{ font-size: {SIZE_TITLE}px; font-weight: 600; }}
+#DentalWorkspace QLabel[role="case"] {{ font-size: {SIZE_TITLE + 1}px; font-weight: 600; }}
 #DentalWorkspace QLabel[role="display"] {{ font-size: {SIZE_DISPLAY}px; font-weight: 600; }}
-#DentalWorkspace QLabel[role="value"] {{ font-family: {FONT_MONO}; font-size: {SIZE_BODY}px; }}
-#DentalWorkspace QLabel[role="hint"] {{ color: {TEXT_3}; font-size: {SIZE_CAPTION}px; }}
+#DentalWorkspace QLabel[role="value"] {{ font-size: {SIZE_BODY}px; }}
+#DentalWorkspace QLabel[role="hint"] {{ color: {TEXT_3}; font-size: {SIZE_CAPTION + 1}px; }}
+#DentalWorkspace QLabel[role="body"] {{ color: {TEXT}; }}
+#DentalWorkspace QLabel[role="notice"] {{ color: {TEXT_2}; background: {SURFACE_2}; border: 1px solid {LINE_STRONG};
+    border-radius: 6px; padding: 8px 10px; }}
+#DentalWorkspace QScrollArea {{ border: none; background: {SURFACE}; }}
+#DentalWorkspace QFrame[role="sec"] {{ background: {SURFACE}; border: none; border-bottom: 1px solid {LINE}; }}
+#DentalWorkspace QFrame[role="actions"] {{ background: {SURFACE}; border-top: 1px solid {LINE}; }}
 
 #DentalWorkspace QFrame[role="header"] {{ background: {BG}; border-bottom: 1px solid {LINE}; }}
-#DentalWorkspace QFrame[role="header"] QWidget {{ background: {BG}; }}
+#DentalWorkspace QFrame[role="header"] QLabel, #DentalWorkspace QFrame[role="header"] StatusMark {{ background: {BG}; }}
 #DentalWorkspace QFrame[role="footer"] {{ background: {BG}; border-top: 1px solid {LINE}; }}
-#DentalWorkspace QFrame[role="footer"] QWidget {{ background: {BG}; }}
+#DentalWorkspace QFrame[role="footer"] QLabel {{ background: {BG}; }}
 #DentalWorkspace QFrame[role="section"] {{ background: {SURFACE}; border: none; }}
 #DentalWorkspace QFrame[role="rule"] {{ background: {LINE}; max-height: 1px; min-height: 1px; border: none; }}
 #DentalWorkspace QFrame[role="row"] {{ background: {SURFACE_2}; border: 1px solid {LINE}; border-radius: 4px; }}
-#DentalWorkspace QFrame[role="row"] QWidget {{ background: transparent; }}
+#DentalWorkspace QFrame[role="row"] QLabel, #DentalWorkspace QFrame[role="row"] StatusMark {{ background: transparent; }}
 #DentalWorkspace QFrame[role="row"][selected="true"] {{ background: {SURFACE_3}; border: 1px solid {ACCENT}; }}
 
 #DentalWorkspace QPushButton {{
@@ -223,7 +263,7 @@ def stylesheet() -> str:
 }}
 
 #DentalWorkspace QPushButton[role="step"] {{
-    background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+    background: {BG}; border: none; border-bottom: 2px solid transparent; border-radius: 0;
     color: {TEXT_3}; padding: 10px 2px 8px 2px; font-weight: 500;
 }}
 #DentalWorkspace QPushButton[role="step"]:hover {{ color: {TEXT_2}; }}

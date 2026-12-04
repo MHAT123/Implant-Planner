@@ -2,7 +2,11 @@
 
 One panel that walks a case through the clinician's day:
 
-**Cases → Import → Plan review → Adjust → Guide**
+**Cases → Import → Plan → Guide**
+
+Plan holds review *and* adjustment: the tooth chart, the site table, the selected site's
+clearances, and an inline Adjust section, so a correction is one click from the numbers it
+changes. `[` and `]` step through the sites; selecting a site moves every view to it.
 
 Open it with **Open clinical workspace** at the top of the Implant Planner module. Slicer's
 generic chrome (toolbars, menu, status bar, Python console, data probe, logo, module help) is
@@ -53,16 +57,19 @@ HOOKS.panel("adjust", lambda parent: MyAdjustWidget(parent))        # replace a 
 HOOKS.on("site-selected", lambda fdi: ...)
 ```
 
-Clearance keys in `PlannedImplant.clearances_mm` that the UI understands:
-`"mandibular canal"`, `"adjacent root"`, `"adjacent implant"`, `"buccal bone"`, `"lingual bone"`.
+Clearance keys in `PlannedImplant.clearances_mm` that the UI understands are the placement
+engine's own: `"mandibular canal"`, `"adjacent roots"`, `"nearest implant"`, `"bone wall"`,
+`"bone below apex"`. The earlier spellings (`"adjacent root"`, `"adjacent implant"`,
+`"buccal bone"`, `"lingual bone"`) are still accepted and folded in.
 
 ## Screenshots: what is real
 
 `tools/render_ui_screenshots.py` runs the **real workspace widget code** offscreen through
 PySide6 (a small shim stands in for Slicer's `qt` module). It was **not** rendered inside
-Slicer. The right-hand views are a stand-in for the Slicer layout: static images rendered by
-`tools/viewport_images/render_viewports.py` from the real Slicer sample dental CBCT and its
-DentalSegmentator labels. The plan values (sites 25, 36, 46 and their clearances) are **demo
-data**, except the 5.9 mm canal distance at 36, which was measured on that scan for the drawn
-implant. That patient has all teeth, so the implant at 36 is drawn over an existing molar; the
-views do not follow the selected site.
+Slicer. The plan is the placement engine's real output for the public 3D Slicer sample CBCT
+(sites 36 and 46, Neodent GM Helix Ø5 × 11.5 mm), taken from the browser demo's `data.json`.
+The right-hand views stand in for the Slicer layout: panoramic, cross-section and axial images
+from the demo, redrawn with its canal and implant outlines, and a still of the demo's 3D view.
+They follow the selected site. The sample patient has all their teeth; 36 and 46 were removed
+in the segmentation only, so the teeth still show under the implants. Cases other than
+IP-0142 in the case list are placeholders.
