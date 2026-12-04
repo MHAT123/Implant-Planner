@@ -140,6 +140,52 @@ the shop page an impossible 6.9 mm), so check the fit on the first printed guide
 Test on the public scan: `python scripts/make_guide_test_case.py Example_02.stl face_labels.npy case/`
 (scan from github.com/Tai-Hsien/Mesh_Labeler), then `IMPLANT_GUIDE_CASE=case python -m pytest tests/test_guide.py`.
 
+## Missing-tooth sites (automatic)
+
+`ImplantPlannerLib/site_detection.py` finds the implant sites by itself from the stage 1
+segmentation; nobody types tooth numbers or clicks points.
+
+```python
+from ImplantPlannerLib.site_detection import detect_dentition, detect_sites, SiteSelection
+sites = detect_sites(labels, geometry, image)        # list[ToothSite] for placement.plan_all
+dent = detect_dentition(labels, geometry, image)     # every tooth, gap and candidate, with reasons
+sel = SiteSelection(dent); sel.toggle(35); sites = sel.confirm()   # the dentist's override
+```
+
+For each jaw it:
+
+1. fits a smooth arch through the teeth (polar 4th-degree polynomial, so it bridges gaps);
+2. finds the bone crest along the arch and splits the teeth into individual teeth where
+   the tooth profile at crest level (1.5 mm below to 1 mm above the crest) dips between
+   neighbours (interdental bone);
+3. numbers them FDI by matching tooth widths, gaps and the midline to the 16 positions
+   of the jaw (dynamic programming, fixed costs, no randomness);
+4. measures each gap (length along the arch at crown level, crown-to-crown and root-to-root
+   3D distance) and puts a site at each missing position, plus free-end sites behind
+   the last tooth;
+5. builds a `ToothSite` per site: crest point, ridge-following implant axis (from the
+   bone cross-section, tilt up to 25 degrees), buccal direction, bone width 2/4/6 mm
+   below the crest, usable height to the canal or bone edge, relative density.
+
+Selection rules (each overridable): no third molars; no gap under 6.5 mm (narrowest
+GM Helix 3.5 mm + 1.5 mm to each root); spans of three or more get implants at both
+ends and pontics between; free-end first molars yes, free-end second molars only
+against an opposing second molar.
+
+In the workspace, `ui/site_picker.py` shows the tooth chart and the candidate list; tap a
+tooth or a row to switch a site on or off, then **Confirm sites**.
+
+Run it on a label map: `python tools/detect_sites.py labels.nii.gz out/ [--cbct cbct.nii.gz]`
+(writes `dentition.json`, `sites_report.txt` and `sites_overview.png`). `--extract 36,46`
+removes those teeth first as a healed extraction, for validation on fully dentate scans.
+
+What is tested: synthetic arches (both jaws, single gaps, a three-tooth span, free-end,
+narrow incisor gap, edentulous jaw) and, on the public PreDentalSurgery scan, the full
+lower arch (31-37, 41-47) and seven simulated-extraction cases, where every remaining tooth
+keeps its number and the removed teeth are found. The upper molar boundaries of that scan
+could not be checked against a ground truth (an impacted third molar overlaps them).
+Real partially edentulous scans have not been tested yet.
+
 ## Roadmap
 
 1. Importer, checks, automatic segmentation and free STL export (this stage)
