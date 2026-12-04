@@ -86,3 +86,34 @@ synthetic phantoms with a known arch and canal; four more run on the public 3D S
 4. Rule-based implant planning with the Neodent GM Helix library, safety checks and PDF report
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the licences of the components used.
+
+## Intraoral scan to CBCT alignment and 2D X-rays (stage 2 part)
+
+**Scan alignment** (`ImplantPlannerLib/registration.py`, Slicer glue in `registration_slicer.py`):
+the STL is aligned to the exposed tooth surface of the CBCT segmentation (tooth voxel faces
+touching background; roots in bone are ignored). A fixed list of 28 starting poses (principal
+axes, 4 sign choices, plus or minus 20 degrees about each axis) is refined with trimmed ICP, so
+the same files always give the same transform. The result is **refused** (ERROR, no aligned STL
+written) when the fit error is above 0.5 mm RMS, under 25 % of the scan matches, the scan covers
+under 50 % of the CBCT crown surface, or two different poses fit almost equally well. Outputs go
+to `output/registration/`: the report (JSON and text, with the 4x4 matrix) and, if accepted, the
+scan moved into CBCT LPS coordinates.
+
+Tested on the 3D Slicer "PreDentalSurgery" sample CBCT (0.5 mm) with its DentalSegmentator labels:
+a simulated scan (smooth surface of the segmented crowns, plus a fake gum strip, 0.05 mm noise,
+moved by a known transform including 180 degree flips) is recovered with every point within
+0.04 mm of its true position, both jaws. An upper scan against the lower jaw is refused.
+**Limits:** no real paired intraoral scan + CBCT was available (public dental datasets are not
+reachable from the build machine), so real-scan accuracy is untested. A half-arch (quadrant)
+scan is currently refused as "low coverage" rather than aligned. Heavy metal artefacts will
+degrade the CBCT tooth surface.
+
+**2D X-rays** (`ImplantPlannerLib/xray_import.py`, display in `xray_display.py`): DICOM and
+PNG/JPEG/TIFF periapicals and panoramics are loaded as greyscale (MONOCHROME1 inverted). The
+pixel size comes from DICOM `PixelSpacing`, or `ImagerPixelSpacing` corrected by the stated
+magnification; otherwise measuring is disabled until you calibrate by marking two points of a
+known length (for example a known implant). Calibration is refused for points under 20 px apart
+or an implausible pixel size; panoramics warn that magnification varies across the image. The
+X-ray is shown in its own view beside the CBCT's three slice views. Tested on synthetic DICOM
+and image files and on public computed-radiography images shipped with pydicom; the Slicer
+display has not been run yet.
