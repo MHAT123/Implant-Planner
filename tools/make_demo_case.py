@@ -63,7 +63,10 @@ def main(cbct, labels, out):
     new = sitk.GetImageFromArray(lab)
     new.CopyInformation(lab_img)
     sitk.WriteImage(new, str(out / "segmentation_labels.nii.gz"), True)
-    shutil.copyfile(cbct, out / "cbct.nii.gz")
+    if str(cbct).lower().endswith(".nii.gz"):
+        shutil.copyfile(cbct, out / "cbct.nii.gz")
+    else:  # e.g. the .gipl.gz Slicer sample: convert, so the file name matches its format
+        sitk.WriteImage(sitk.ReadImage(str(cbct)), str(out / "cbct.nii.gz"), True)
 
     verts, faces = scan_surface(lab, geom)
     centre = verts.mean(0)
