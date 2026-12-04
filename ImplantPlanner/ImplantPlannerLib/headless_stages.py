@@ -41,7 +41,7 @@ def jaw_of(fdi: int) -> str:
 
 def align_scans(ctx: dict) -> dict:
     from .casefiles import guess_jaw
-    from .registration import register_stl_to_cbct, save_transformed_stl
+    from .registration import merge_stls, register_stl_to_cbct, save_transformed_stl
 
     inputs = ctx["inputs"]
     log = ctx.get("log", print)
@@ -58,8 +58,9 @@ def align_scans(ctx: dict) -> dict:
     labels, geom = ctx["labels"], ctx["geometry"]
     out = Path(ctx["output_folder"]) / "registration"
     out.mkdir(exist_ok=True)
-    aligned: dict[str, str] = {}
+    per_jaw: dict[str, list[tuple[str, str]]] = {}  # jaw -> [(scan name, aligned path)]
     rows, attention = [], []
+    stems: set[str] = set()
     for path, jaw in todo:
         name = Path(path).name
         tries = [jaw] if jaw else ["lower", "upper"]
@@ -76,31 +77,52 @@ def align_scans(ctx: dict) -> dict:
         else:
             j = tries[0] if len(tries) == 1 else min(tries, key=lambda t: results[t].rms_mm)
         res = results[j] if j else None
+        # One report per scan; several (partial) scans per jaw are allowed.
+        stem = _safe_stem(Path(path).stem, stems)
         if res is not None:
-            (out / f"{j}_scan_alignment.json").write_text(dumps(res.report.to_dict()), encoding="utf-8")
-            (out / f"{j}_scan_alignment.txt").write_text(res.report.to_text() + "\n", encoding="utf-8")
+            (out / f"{stem}_alignment.json").write_text(dumps(res.report.to_dict()), encoding="utf-8")
+            (out / f"{stem}_alignment.txt").write_text(res.report.to_text() + "\n", encoding="utf-8")
         row = {"scan": name, "jaw": j or "unknown", "jaw_from": "file name" if jaw else "best fit",
                "accepted": bool(res is not None and res.ok)}
         if res is not None:
             row.update(rms_mm=round(float(res.rms_mm), 3) if res.rms_mm == res.rms_mm and res.rms_mm != float("inf") else None,
                        coverage=round(float(res.coverage), 3), overlap=round(float(res.overlap), 3),
+                       extent=res.report.facts.get("scan_extent", ""),
+                       region=res.report.facts.get("region", ""),
                        findings=[f.message for f in res.report.findings if f.level.value != "INFO"])
         if res is not None and res.ok:
-            if j in aligned:
-                attention.append(f"two scans for the {j} jaw; using {Path(aligned[j]).name}")
-                row["accepted"] = False
-            else:
-                dst = out / f"{j}_scan_aligned_LPS.stl"
-                save_transformed_stl(path, dst, res.matrix)
-                aligned[j] = str(dst)
+            dst = out / f"{stem}_aligned_LPS.stl"
+            save_transformed_stl(path, dst, res.matrix)
+            per_jaw.setdefault(j, []).append((name, str(dst)))
         elif res is not None:
             attention.append(f"{name} could not be aligned to the {j} jaw: "
                              + "; ".join(f.message for f in res.report.findings if f.level.value == "ERROR"))
         rows.append(row)
+
+    # One scan surface per jaw for the guide: the aligned scans of that jaw, merged
+    # (sorted by file name so the result does not depend on the order they were given).
+    aligned: dict[str, str] = {}
+    for j, items in sorted(per_jaw.items()):
+        items.sort(key=lambda t: t[0])
+        dst = out / f"{j}_scan_aligned_LPS.stl"
+        merge_stls([p for _, p in items], dst)
+        aligned[j] = str(dst)
+        if len(items) > 1:
+            log(f"  merged {len(items)} {j} scans: {', '.join(n for n, _ in items)}")
     ctx["aligned_scans"] = aligned
-    msg = ", ".join(f"{r['scan']} -> {r['jaw']} jaw ({r['rms_mm']} mm)" for r in rows if r["accepted"])
+    ctx["aligned_scan_parts"] = {j: [n for n, _ in items] for j, items in sorted(per_jaw.items())}
+    msg = ", ".join(f"{r['scan']} -> {r.get('region') or r['jaw'] + ' jaw'} ({r['rms_mm']} mm)" for r in rows if r["accepted"])
     return {"scans": rows, "aligned": {k: Path(v).name for k, v in sorted(aligned.items())},
             "attention": attention, "message": msg and f"aligned {msg}"}
+
+
+def _safe_stem(stem: str, used: set[str]) -> str:
+    base = "".join(c if c.isalnum() or c in "-_" else "_" for c in stem) or "scan"
+    name, k = base, 2
+    while name in used:
+        name, k = f"{base}_{k}", k + 1
+    used.add(name)
+    return name
 
 
 # ------------------------------------------------------------------ 2. implant sites
@@ -238,14 +260,25 @@ def design_guides(ctx: dict) -> dict:
             attention.append(f"no aligned {jaw} scan, so no {jaw} guide (add the {jaw} intraoral scan STL)")
             continue
         out = Path(ctx["output_folder"]) / "guide" / jaw
+        plan_path = plan_dir / f"plan_{jaw}.json"
+        # A partial scan may not reach every implant: a sleeve needs scan surface on the
+        # site and around it. Sites outside the scan get no sleeve and are named.
+        plan_path, outside = _plan_within_scan(G, aligned[jaw], plan_path, out)
+        for fdi, why in outside:
+            attention.append(f"site {fdi} is outside the {jaw} scan ({why}), so the guide has no sleeve for it; "
+                             f"add a scan that covers {fdi} and the teeth beside it")
+        if plan_path is None:
+            continue
         ctx.get("log", print)(f"  designing the {jaw} guide...")
-        rep = G.run(aligned[jaw], plan_dir / f"plan_{jaw}.json", out)
+        rep = G.run(aligned[jaw], plan_path, out)
         guides[jaw] = {
             "ok_to_print": rep["ok_to_print"],
             "stl": f"guide/{jaw}/surgical_guide.stl",
             "sleeves": [{k: s[k] for k in ("site_fdi", "sleeve", "reference", "offset", "inner_mm", "verified") if k in s}
                         for s in rep["sleeves"]],
             "findings": [f"[{f['level']}] {f['message']}" for f in rep["findings"] if f["level"] != "INFO"],
+            "sites_outside_scan": [fdi for fdi, _ in outside],
+            "scans": list(ctx.get("aligned_scan_parts", {}).get(jaw, [])),
         }
         if not rep["ok_to_print"]:
             attention.append(f"{jaw} guide: DO NOT PRINT, see guide/{jaw}/guide_report.txt")
@@ -253,3 +286,70 @@ def design_guides(ctx: dict) -> dict:
         return {"skipped": "; ".join(attention) or "no guide designed", "attention": attention}
     return {"guides": guides, "attention": attention,
             "message": ", ".join(f"{j} guide {'OK to print' if g['ok_to_print'] else 'NOT OK'}" for j, g in guides.items())}
+
+
+# Limits for "the scan covers this implant site" (partial scans).
+SITE_MAX_GAP_MM = 3.0  # scan surface (gum over the site) this close to the implant axis: covered
+SITE_MAX_HOLE_MM = 8.0  # or a hole in the scan over the site no wider than about one tooth...
+SITE_MIN_DIRECTIONS = 6  # ...with scan surface on at least 6 of 8 sides within 12 mm
+
+
+def _plan_within_scan(G, scan_path: str, plan_path: Path, out: Path):
+    """Return (plan file for the guide, [(fdi, reason), ...] for sites outside the scan).
+
+    The plan file is the original when every site is covered, a reduced copy in the guide
+    folder when some are not, or None when none are.
+    """
+    import numpy as np
+
+    from .registration import site_scan_support
+    from .stl_check import read_stl
+
+    plan = G.load_plan(plan_path)
+    tris = read_stl(scan_path)
+    keep, outside = [], []
+    for p in sorted(plan.implants, key=lambda q: q.site_fdi):
+        if p.status == "not-possible":
+            keep.append(p)
+            continue
+        axis = np.asarray(p.platform_lps, dtype=float) - np.asarray(p.apex_lps, dtype=float)
+        sup = site_scan_support(tris, p.platform_lps, axis)
+        # Covered when the scan has gum over the site, or surrounds it (a scan hole over
+        # the site is fine: the guide fills holes from their rim).
+        if sup["nearest_scan_mm"] <= SITE_MAX_GAP_MM or (
+            sup["nearest_scan_mm"] <= SITE_MAX_HOLE_MM and sup["directions_covered"] >= SITE_MIN_DIRECTIONS
+        ):
+            keep.append(p)
+        elif sup["nearest_scan_mm"] > SITE_MAX_HOLE_MM:
+            outside.append((p.site_fdi, f"nearest scan surface {sup['nearest_scan_mm']:.0f} mm away"))
+        else:
+            outside.append((p.site_fdi, f"scan on only {sup['directions_covered']} of 8 sides"))
+    if not outside:
+        return plan_path, []
+    if not any(p.status != "not-possible" for p in keep):
+        return None, outside
+    out.mkdir(parents=True, exist_ok=True)
+    reduced = out / "plan_sites_in_scan.json"
+    plan.implants = keep
+    G.save_plan(reduced, plan)
+    return reduced, outside
+
+
+def scan_rows_for_ui(align_result: dict) -> list[tuple[str, str, str]]:
+    """One (key, status, text) row per scan for the workspace's import_checks hook.
+
+    key is "<jaw>:<file name>", status is safe / caution / violation, text is short,
+    e.g. "lower left (Q3), partial, aligned 0.16 mm".
+    """
+    rows = []
+    for r in align_result.get("scans", []):
+        key = f"{r.get('jaw', 'unknown')}:{r['scan']}"
+        if r.get("accepted"):
+            warn = [f for f in r.get("findings", [])]
+            extent = ", partial" if r.get("extent") == "partial" and "Q" not in r.get("region", "") else ""
+            text = f"{r.get('region') or r['jaw']}{extent}, aligned {r.get('rms_mm')} mm"
+            rows.append((key, "caution" if warn else "safe", text))
+        else:
+            why = (r.get("findings") or ["not aligned"])[0]
+            rows.append((key, "violation", f"not aligned: {why}"))
+    return rows

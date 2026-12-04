@@ -201,22 +201,45 @@ See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the licences of the com
 
 **Scan alignment** (`ImplantPlannerLib/registration.py`, Slicer glue in `registration_slicer.py`):
 the STL is aligned to the exposed tooth surface of the CBCT segmentation (tooth voxel faces
-touching background; roots in bone are ignored). A fixed list of 28 starting poses (principal
-axes, 4 sign choices, plus or minus 20 degrees about each axis) is refined with trimmed ICP, so
-the same files always give the same transform. The result is **refused** (ERROR, no aligned STL
-written) when the fit error is above 0.5 mm RMS, under 25 % of the scan matches, the scan covers
-under 50 % of the CBCT crown surface, or two different poses fit almost equally well. Outputs go
-to `output/registration/`: the report (JSON and text, with the 4x4 matrix) and, if accepted, the
-scan moved into CBCT LPS coordinates.
+touching background; roots in bone are ignored). **Full-arch and partial scans** (half arch,
+quadrant, sextant, a few teeth) are both accepted, and several scans per jaw can be given: each
+is aligned on its own and the aligned scans of a jaw are merged for the guide.
+
+The search runs in fixed stages, each with a fixed list of starting poses refined by trimmed ICP,
+so the same files always give the same transform:
+1. whole arch: principal axes of scan and dentition, 4 sign choices, plus or minus 20 degrees;
+2. if that does not give a good full-arch fit: the scan's biting direction (its mean surface
+   normal) matched to the CBCT's (superior for lower teeth, inferior for upper), 12 turns about
+   it, at anchor points every 8 mm along the CBCT teeth (then with the normals reversed, if needed);
+3. if still no good fit: local principal axes at anchor points every 5 mm.
+
+The result is **refused** (ERROR, no aligned STL written) when the fit error is above 0.5 mm
+RMS (0.4 mm for a partial scan), under 25 % of the scan matches the teeth, two clearly different
+positions fit almost equally well, or: for a full-arch scan, it covers under 50 % of the CBCT
+crown surface; for a partial scan, where it sits it covers under 65 % of the CBCT tooth surface,
+or it matches under 150 mm2 of tooth (about two teeth). The report names the region covered,
+for example "lower left (Q3)". Outputs go to `output/registration/`: one report per scan (JSON
+and text, with the 4x4 matrix), each accepted scan in CBCT LPS coordinates, and
+`<jaw>_scan_aligned_LPS.stl`, the merged scan the guide uses.
+
+**Guide with partial scans:** an implant whose site the scan does not reach (no scan surface
+within 3 mm of the implant axis, and not surrounded by scan on at least 6 of 8 sides within
+12 mm) gets no sleeve; the run names the site and asks for a scan that covers it.
 
 Tested on the 3D Slicer "PreDentalSurgery" sample CBCT (0.5 mm) with its DentalSegmentator labels:
-a simulated scan (smooth surface of the segmented crowns, plus a fake gum strip, 0.05 mm noise,
-moved by a known transform including 180 degree flips) is recovered with every point within
-0.04 mm of its true position, both jaws. An upper scan against the lower jaw is refused.
-**Limits:** no real paired intraoral scan + CBCT was available (public dental datasets are not
-reachable from the build machine), so real-scan accuracy is untested. A half-arch (quadrant)
-scan is currently refused as "low coverage" rather than aligned. Heavy metal artefacts will
-degrade the CBCT tooth surface.
+- simulated full-arch scans (smooth crown surface, fake gum strip, 0.05 mm noise, known transform
+  including 180 degree flips): every point within 0.04 mm of its true position, both jaws;
+- 10 partial cuts of those scans (right/left half, anterior sextant, posterior 30 % and 20 %,
+  both jaws): all aligned, every point within 0.08 mm; one-tooth slivers are refused or aligned
+  correctly, never silently wrong;
+- wrong jaw (full or half arch): refused in all 4 tests;
+- one-click run with the demo case's lower scan cut into two quadrant files: both aligned as
+  partial (Q3 and Q4), merged, and the guide gets sleeves for 36 and 46; with only the Q3 file,
+  the guide gets the 36 sleeve and names 46 as outside the scan.
+
+**Limits:** no real paired intraoral scan and CBCT was available, so real-scan accuracy is
+untested. A partial scan takes about 25 s to align (a full arch about 10 s). Heavy metal
+artefacts will degrade the CBCT tooth surface.
 
 **2D X-rays** (`ImplantPlannerLib/xray_import.py`, display in `xray_display.py`): DICOM and
 PNG/JPEG/TIFF periapicals and panoramics are loaded as greyscale (MONOCHROME1 inverted). The
