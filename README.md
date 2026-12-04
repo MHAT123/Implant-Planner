@@ -28,6 +28,28 @@ Press **Run** and the module:
 Approved safety margins for the later planning stages are in
 [`ImplantPlanner/Resources/safety_margins.json`](ImplantPlanner/Resources/safety_margins.json).
 
+## Viewer (module "Implant Planner Viewer")
+
+Open **Modules > Dental > Implant Planner Viewer**, pick the CBCT and (optionally) the
+DentalSegmentator segmentation, choose the jaw and press **Detect arch**. Then:
+
+- **MPR**: axial, coronal and sagittal views with the segmentation outlines.
+- **Panoramic**: a curved reformat along the detected arch (slab thickness and mean/MIP
+  adjustable), with the mandibular canal drawn on top in yellow. Patient's right is on the
+  left of the screen, as on an OPG. Distances are true mm vertically and along the arch at
+  the arch line.
+- **Cross-sections**: a slider moves along the arch; the cross-section view is the real CBCT
+  re-sliced perpendicular to the arch (lingual on the left, buccal on the right), so the
+  canal outline and every measurement there are native and in true mm.
+- **Measure**: Distance and Angle tools, plus **Nearest canal distance** from the last
+  placed point.
+
+How the arch is found (deterministic, no AI): it uses the teeth labels of the chosen jaw
+(or the jaw bone if the arch has no teeth, or, with no segmentation, the densest 0.2% of
+the scan). From a point inside the U it takes the median distance to that tissue every
+2 degrees, smooths it with fixed windows and trims the ends to the last tooth.
+Code: `ImplantPlannerLib/arch.py`, `reformat.py`, `measure.py`.
+
 ## Install (Windows, macOS or Linux)
 
 1. Install **3D Slicer 5.8 or newer** from <https://download.slicer.org>.
@@ -50,7 +72,11 @@ pip install -r requirements-dev.txt
 python -m pytest -q tests
 ```
 
-They run on Windows, macOS and Linux in GitHub Actions on every push.
+They run on Windows, macOS and Linux in GitHub Actions on every push. The viewer tests use
+synthetic phantoms with a known arch and canal; four more run on the public 3D Slicer
+"PreDentalSurgery" CBCT with its DentalSegmentator labels when
+`IMPLANT_TEST_DATA` points at a folder holding `pre_cbct.nii.gz` and `pre_labels.nii.gz`
+(they are skipped otherwise).
 
 ## Roadmap
 
