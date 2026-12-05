@@ -5,3 +5,7 @@ output/
 *.dcm
 /data/
 /eval-runs/
+
+# browser planner sample case (large; published with the online demo instead)
+web/sample/*.ipcase
+web/sample/*.png

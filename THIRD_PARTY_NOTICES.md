@@ -11,3 +11,4 @@ and copyright notices must be kept with any copy of this app.
 | [nnU-Net](https://github.com/MIC-DKFZ/nnUNet) / [SlicerNNUNet](https://github.com/KitwareMedical/SlicerNNUnet) | AI runtime | Apache 2.0 |
 | [pydicom](https://github.com/pydicom/pydicom) | DICOM header checks | MIT |
 | [SimpleITK](https://simpleitk.org) | Connected-component check | Apache 2.0 |
+| [three.js](https://github.com/mrdoob/three.js) (web/lib) | 3D view in the browser planner | MIT |
