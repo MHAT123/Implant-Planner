@@ -4,6 +4,47 @@ A personal CBCT viewer and implant planner built on [3D Slicer](https://www.slic
 Not a medical device and not CE-marked: every result must be reviewed by the clinician,
 and surgical plans should be cross-checked in cleared planning software.
 
+## Quick start: one click from scan to guide
+
+1. Install once: download this repository, then run `python install.py` (Windows, macOS or Linux,
+   Python 3.10+). It sets up the planner and the AI, downloads the model, puts an
+   **Implant Planner** launcher on the Desktop and, if 3D Slicer is installed, adds the module to it.
+2. Put the case in one folder: the CBCT DICOM files (any sub-folder), and optionally the intraoral
+   scans (STL; "upper"/"lower" in the file name helps, otherwise the jaw is found by fitting) and an X-ray.
+3. Double-click **Implant Planner** and choose the folder (on Windows you can drop the folder onto it).
+   Or in Slicer: **Modules > Dental > Implant Planner > Open clinical workspace**, choose (or drop) the
+   case folder and press **Run automatic plan**.
+
+You get, in `<case folder> plan` next to the case: the input checks, the segmentation and 3D models,
+the scan aligned to the CBCT, the implant sites, the Neodent GM Helix plan with every margin, a
+surgical guide per jaw (when a scan of that jaw is given), and **REPORT.html**, a one-page summary
+that says in plain words what is ready and what to check. Command line, same result:
+
+```
+python tools/run_pipeline.py "D:\Scans\Patient 12"
+```
+
+- **Re-runs are fast**: the AI segmentation (minutes on a GPU, up to an hour on CPU) is cached by the
+  fingerprints of the scan, the model and the settings, so a re-run of the same scan takes about 40 s.
+  A changed scan or model is always segmented again; `--no-cache` forces it.
+- **Implant sites**: missing teeth are found automatically and the proposed sites are planned. To
+  change the choice, press **Choose sites** in the workspace (tooth chart, tap to add or remove, then
+  Confirm; the plan is made again in seconds) or use `--only-sites 36,46`. A site can also be typed as
+  `--site FDI:x,y,z` (DICOM mm, any point over the gap) or with **Add at crosshair**; it replaces a
+  detected site with the same number.
+- **CBCT only (no intraoral scan)**: the plan and report are made as usual, and the report's top line
+  says **NO LOWER GUIDE** (or upper) so a missing guide is never silent. Tick **CBCT-only guide when a
+  jaw has no scan** in the workspace, or pass `--cbct-guide`, to build the guide on the CBCT tooth
+  surface instead. It is **lower precision**: the fit depends on the voxel size and metal artefacts,
+  and the gum over the gap is assumed (bone + 4 mm), not seen. The STL is named
+  `surgical_guide_CBCT-only_LOWER-PRECISION.stl`, and the guide report and REPORT.html carry a
+  LOWER PRECISION banner. Check its fit on a printed model or in the mouth before surgery.
+- **Progress and stopping**: each step is shown as it runs; Stop ends the run cleanly and the report
+  says what was finished. Problems are explained in plain words; technical detail goes to
+  `run_debug.log`.
+- **Deterministic**: the same input gives byte-identical output folders (tested). `--device cpu`
+  gives the same AI result on every computer; a GPU (the default when present) is faster.
+
 ## What stage 1 does
 
 Press **Run** and the module:
@@ -167,22 +208,46 @@ See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the licences of the com
 
 **Scan alignment** (`ImplantPlannerLib/registration.py`, Slicer glue in `registration_slicer.py`):
 the STL is aligned to the exposed tooth surface of the CBCT segmentation (tooth voxel faces
-touching background; roots in bone are ignored). A fixed list of 28 starting poses (principal
-axes, 4 sign choices, plus or minus 20 degrees about each axis) is refined with trimmed ICP, so
-the same files always give the same transform. The result is **refused** (ERROR, no aligned STL
-written) when the fit error is above 0.5 mm RMS, under 25 % of the scan matches, the scan covers
-under 50 % of the CBCT crown surface, or two different poses fit almost equally well. Outputs go
-to `output/registration/`: the report (JSON and text, with the 4x4 matrix) and, if accepted, the
-scan moved into CBCT LPS coordinates.
+touching background; roots in bone are ignored). **Full-arch and partial scans** (half arch,
+quadrant, sextant, a few teeth) are both accepted, and several scans per jaw can be given: each
+is aligned on its own and the aligned scans of a jaw are merged for the guide.
+
+The search runs in fixed stages, each with a fixed list of starting poses refined by trimmed ICP,
+so the same files always give the same transform:
+1. whole arch: principal axes of scan and dentition, 4 sign choices, plus or minus 20 degrees;
+2. if that does not give a good full-arch fit: the scan's biting direction (its mean surface
+   normal) matched to the CBCT's (superior for lower teeth, inferior for upper), 12 turns about
+   it, at anchor points every 8 mm along the CBCT teeth (then with the normals reversed, if needed);
+3. if still no good fit: local principal axes at anchor points every 5 mm.
+
+The result is **refused** (ERROR, no aligned STL written) when the fit error is above 0.5 mm
+RMS (0.4 mm for a partial scan), under 25 % of the scan matches the teeth, two clearly different
+positions fit almost equally well, or: for a full-arch scan, it covers under 50 % of the CBCT
+crown surface; for a partial scan, where it sits it covers under 65 % of the CBCT tooth surface,
+or it matches under 150 mm2 of tooth (about two teeth). The report names the region covered,
+for example "lower left (Q3)". Outputs go to `output/registration/`: one report per scan (JSON
+and text, with the 4x4 matrix), each accepted scan in CBCT LPS coordinates, and
+`<jaw>_scan_aligned_LPS.stl`, the merged scan the guide uses.
+
+**Guide with partial scans:** an implant gets a sleeve only when the scan reaches its site:
+scan surface (gum) within 3 mm of the implant axis, or scan on opposite sides of it (no
+scan-free arc over 200 degrees within 12 mm, nearest scan within 8 mm). Otherwise the run
+names the site and asks for a scan that covers it and the teeth beside it.
 
 Tested on the 3D Slicer "PreDentalSurgery" sample CBCT (0.5 mm) with its DentalSegmentator labels:
-a simulated scan (smooth surface of the segmented crowns, plus a fake gum strip, 0.05 mm noise,
-moved by a known transform including 180 degree flips) is recovered with every point within
-0.04 mm of its true position, both jaws. An upper scan against the lower jaw is refused.
-**Limits:** no real paired intraoral scan + CBCT was available (public dental datasets are not
-reachable from the build machine), so real-scan accuracy is untested. A half-arch (quadrant)
-scan is currently refused as "low coverage" rather than aligned. Heavy metal artefacts will
-degrade the CBCT tooth surface.
+- simulated full-arch scans (smooth crown surface, fake gum strip, 0.05 mm noise, known transform
+  including 180 degree flips): every point within 0.04 mm of its true position, both jaws;
+- 10 partial cuts of those scans (right/left half, anterior sextant, posterior 30 % and 20 %,
+  both jaws): all aligned, every point within 0.08 mm; one-tooth slivers are refused or aligned
+  correctly, never silently wrong;
+- wrong jaw (full or half arch): refused in all 4 tests;
+- one-click run with the demo case's lower scan cut into two quadrant files: both aligned as
+  partial (Q3 and Q4), merged, and the guide gets sleeves for 36 and 46; with only the Q3 file,
+  the guide gets the 36 sleeve and names 46 as outside the scan.
+
+**Limits:** no real paired intraoral scan and CBCT was available, so real-scan accuracy is
+untested. A partial scan takes about 25 s to align (a full arch about 10 s). Heavy metal
+artefacts will degrade the CBCT tooth surface.
 
 **2D X-rays** (`ImplantPlannerLib/xray_import.py`, display in `xray_display.py`): DICOM and
 PNG/JPEG/TIFF periapicals and panoramics are loaded as greyscale (MONOCHROME1 inverted). The

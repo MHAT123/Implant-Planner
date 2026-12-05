@@ -1,8 +1,2 @@
-numpy
-scipy
-pydicom>=3
-SimpleITK
+-r requirements.txt
 pytest
-pillow
-scikit-image
-trimesh

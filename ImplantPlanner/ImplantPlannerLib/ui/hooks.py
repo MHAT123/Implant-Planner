@@ -19,13 +19,15 @@ Provider names the workspace calls (all optional; a missing one shows a clear
 =================  ===========================================  =========================
 name               called as                                    returns
 =================  ===========================================  =========================
+run_case           fn(case, progress=cb, cancel=cb)             dict(state, headline, report, ok)
 import_checks      fn(case)                                     list[(input, status, text)]
 sites              fn(case)                                     list[ToothSite]
+dentition          fn(case)                                     site_detection.Dentition or None
 plan               fn(case)                                     list[PlannedImplant]
 implant_library    fn()                                         list[ImplantSpec]
 adjust             fn(case, fdi, Adjustment)                    PlannedImplant
-guide_export       fn(case, plan, out_dir)                      list[str] (file paths)
-report_export      fn(case, plan, out_dir)                      str (pdf path)
+guide_export       fn(case, plan, out_dir)                      list[str] or dict(files, ok, message)
+report_export      fn(case, plan, out_dir)                      str (pdf or html path)
 viewer_layout      fn(layout_manager)                           None (installs views)
 focus_site         fn(case, fdi)                                None (moves the views)
 =================  ===========================================  =========================
@@ -51,7 +53,7 @@ STEP_TITLES = {
     "guide": "Guide",
 }
 PROVIDERS = (
-    "import_checks", "sites", "plan", "implant_library", "adjust",
+    "run_case", "import_checks", "sites", "dentition", "plan", "implant_library", "adjust",
     "guide_export", "report_export", "viewer_layout", "focus_site",
 )
 EVENTS = ("case-opened", "step-changed", "site-selected", "plan-changed", "guide-exported")

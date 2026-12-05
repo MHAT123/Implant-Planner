@@ -20,7 +20,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements-dev.txt
+      - run: pip install -r requirements-dev.txt PySide6-Essentials
+      - name: Libraries for the offscreen workspace test
+        run: sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0
       - name: Download the open-source dental CBCT sample (GitHub-hosted, SHA-256 checked)
         run: python tools/fetch_datasets.py slicer-cbct-dental-surgery
       - name: Unit, end-to-end and determinism tests (synthetic phantom + real CBCT)

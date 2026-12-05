@@ -44,6 +44,7 @@ from .models import Finding, ImplantSpec, PlannedImplant
 PLAN_FORMAT = "implant-planner/guide-plan"
 PLAN_VERSION = 1
 _RESOURCES = Path(__file__).resolve().parents[1] / "Resources"
+FIELD_REACH_MM = 2.0  # the field is clipped to +-2 mm before meshing (see design_guide)
 
 
 # --------------------------------------------------------------------------- plan I/O
@@ -370,9 +371,27 @@ def design_guide(scan_tris_lps: np.ndarray, plan: GuidePlan, settings: GuideSett
     cover = np.where(valid_top, zref - s.cover_depth_mm, 1e6)
     f = np.maximum(f, cover[None, :, :] - W[:, None, None])
 
-    gw, gv, gu = np.meshgrid(W, V, U, indexing="ij")
-    P = np.stack([gu, gv, gw], axis=-1)  # (w, v, u, 3) guide frame
-    del gw, gv, gu
+    # Sleeve housings and bores only change the field near their axis: beyond FIELD_REACH
+    # mm from the cylinder the change is clipped away below (f is clipped to +-2 mm before
+    # meshing), so each is evaluated in a box around its axis instead of the whole grid.
+    def axis_box(top, a_g, radius):
+        """(sw, sv, su, P) for the voxels within radius of the infinite line through top along a_g."""
+        reach = radius + FIELD_REACH_MM + 2 * vox
+        aw = abs(float(a_g[2]))
+        if aw < 0.3:  # nearly horizontal axis: use the whole grid
+            sw, sv, su = slice(0, nw), slice(0, nv), slice(0, nu)
+        else:
+            s0 = (W[0] - top[2]) / a_g[2]
+            s1 = (W[-1] - top[2]) / a_g[2]
+            ends = np.array([top + a_g * s0, top + a_g * s1])
+            half = reach / aw
+            ulo, uhi = ends[:, 0].min() - half, ends[:, 0].max() + half
+            vlo, vhi = ends[:, 1].min() - half, ends[:, 1].max() + half
+            su = slice(max(int(math.floor((ulo - lo[0]) / vox)), 0), min(int(math.ceil((uhi - lo[0]) / vox)) + 1, nu))
+            sv = slice(max(int(math.floor((vlo - lo[1]) / vox)), 0), min(int(math.ceil((vhi - lo[1]) / vox)) + 1, nv))
+            sw = slice(0, nw)
+        gw, gv, gu = np.meshgrid(W[sw], V[sv], U[su], indexing="ij")
+        return sw, sv, su, np.stack([gu, gv, gw], axis=-1)
 
     # ---- sleeves: choose offset, add housing, cut bore
     sleeves: list[SleeveChoice] = []
@@ -421,11 +440,14 @@ def design_guide(scan_tris_lps: np.ndarray, plan: GuidePlan, settings: GuideSett
                                     f"Site {p.site_fdi}: {name} sleeve ({sl['reference']}) outer diameter "
                                     f"{sl['outer_mm']} mm is not fully verified. " + sl.get("_note", "Measure the sleeve before printing.")))
 
-        rel = P - top
+        sw, sv, su, Pb = axis_box(top, a_g, r_house)
+        rel = Pb - top
+        del Pb
         t = rel @ a_g  # <= 0 below the top
         r = np.linalg.norm(rel - t[..., None] * a_g, axis=-1)
         house = np.maximum(r - r_house, t)  # column from the sleeve top down to the tissue
-        f = np.minimum(f, house)
+        f[sw, sv, su] = np.minimum(f[sw, sv, su], house)
+        del rel, t, r, house
         bores.append((r_bore, top, a_g))
 
         top_l = R.T @ top
@@ -481,17 +503,20 @@ def design_guide(scan_tris_lps: np.ndarray, plan: GuidePlan, settings: GuideSett
                                     f"Placed {len(win_g)} of {s.window_count} inspection windows (not enough "
                                     "separate cusp tips away from the sleeves)."))
     for c in win_g:
-        rv = np.hypot(P[..., 0] - c[0], P[..., 1] - c[1])
-        f = np.maximum(f, r_win - rv)
+        # vertical windows: the field change depends on (u, v) only
+        rv = np.hypot(U[None, :] - c[0], V[:, None] - c[1])
+        np.maximum(f, (r_win - rv)[None, :, :], out=f)
 
     # ---- bores and final tissue clearance
     for r_bore, top, a_g in bores:
-        rel = P - top
+        sw, sv, su, Pb = axis_box(top, a_g, r_bore)
+        rel = Pb - top
+        del Pb
         t = rel @ a_g
         r = np.linalg.norm(rel - t[..., None] * a_g, axis=-1)
-        f = np.maximum(f, r_bore - r)
-    f = np.maximum(f, off - d)
-    del P
+        f[sw, sv, su] = np.maximum(f[sw, sv, su], r_bore - r)
+        del rel, t, r
+    np.maximum(f, off - d, out=f)
 
     # bore must be fully open (checked on the field, before meshing)
     bore_ok = True
@@ -508,7 +533,7 @@ def design_guide(scan_tris_lps: np.ndarray, plan: GuidePlan, settings: GuideSett
     # keep the level set off the grid nodes: a value of exactly 0 makes zero-area triangles
     # and pinched (non-manifold) edges
     # (1 micrometre margin keeps every vertex well apart after float32 rounding in the STL)
-    f = np.clip(f, -2.0, 2.0)
+    f = np.clip(f, -FIELD_REACH_MM, FIELD_REACH_MM)
     f[np.abs(f) < 1e-3] = 1e-3
     fp = np.pad(f, 1, mode="constant", constant_values=1.0)
     if fp.min() >= 0:
@@ -598,13 +623,17 @@ def stl_closed_check(path: str | os.PathLike) -> dict:
     from .stl_check import read_stl
 
     tris = read_stl(path).astype(np.float32)
-    flat = tris.reshape(-1, 3)
-    _, inv = np.unique(flat.view([("", flat.dtype)] * 3).ravel(), return_inverse=True)
-    f = inv.reshape(-1, 3)
+    # + 0 turns -0.0 into 0.0, so equal coordinates have equal bytes; then weld by bytes.
+    flat = np.ascontiguousarray(tris.reshape(-1, 3) + np.float32(0))
+    _, inv = np.unique(flat.view(np.dtype((np.void, 12))).ravel(), return_inverse=True)
+    f = inv.reshape(-1, 3).astype(np.int64)
     degenerate = int(((f[:, 0] == f[:, 1]) | (f[:, 1] == f[:, 2]) | (f[:, 0] == f[:, 2])).sum())
     e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
-    directed, dcount = np.unique(e, axis=0, return_counts=True)
-    und, ucount = np.unique(np.sort(e, axis=1), axis=0, return_counts=True)
+    n = np.int64(f.max() + 1) if len(f) else np.int64(1)
+    # one int64 per edge (a * n + b) instead of a row-wise unique: same counts, much faster
+    _, dcount = np.unique(e[:, 0] * n + e[:, 1], return_counts=True)
+    es = np.sort(e, axis=1)
+    _, ucount = np.unique(es[:, 0] * n + es[:, 1], return_counts=True)
     closed = bool(np.all(ucount == 2))
     consistent = bool(np.all(dcount == 1))
     return {"stl_closed": closed and degenerate == 0, "stl_consistent_winding": consistent,
@@ -618,9 +647,10 @@ def result_report(result: GuideResult, scan_path: str, plan_path: str, stl_path:
         return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
     return {
-        "inputs": {"scan": {"path": str(scan_path), "sha256": sha(scan_path)},
-                   "plan": {"path": str(plan_path), "sha256": sha(plan_path)}},
-        "output": {"guide_stl": str(stl_path), "sha256": stl_sha},
+        # File names only: the same case in another folder gives the same report bytes.
+        "inputs": {"scan": {"path": Path(scan_path).name, "sha256": sha(scan_path)},
+                   "plan": {"path": Path(plan_path).name, "sha256": sha(plan_path)}},
+        "output": {"guide_stl": Path(stl_path).name, "sha256": stl_sha},
         "checks": result.checks,
         "sleeves": [asdict(sc) for sc in result.sleeves],
         "windows_lps": [list(w) for w in result.windows_lps],

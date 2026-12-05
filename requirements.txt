@@ -1,0 +1,8 @@
+# Runtime for the command-line planner (install.py installs these; the AI adds torch + nnunetv2)
+numpy
+scipy
+pydicom>=3
+SimpleITK
+pillow
+scikit-image
+trimesh

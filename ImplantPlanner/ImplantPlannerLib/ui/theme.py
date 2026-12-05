@@ -155,9 +155,28 @@ def classify(value_mm: Optional[float], minimum_mm: float, band_mm: float = CAUT
     return "safe"
 
 
+# Names the placement engine uses (placement.py) -> the workspace's names.
+CLEARANCE_ALIASES = {"adjacent roots": "adjacent root", "nearest implant": "adjacent implant"}
+
+
+def normalise_clearances(measured: dict) -> dict:
+    """Accept the placement engine's keys. Its "bone wall" is the thinnest wall all round
+    the implant, so it is a lower bound for both buccal and lingual bone and is shown for
+    both when they are not measured separately."""
+    out = {}
+    for k, v in (measured or {}).items():
+        out[CLEARANCE_ALIASES.get(k, k)] = v
+    wall = out.get("bone wall")
+    if wall is not None:
+        out.setdefault("buccal bone", wall)
+        out.setdefault("lingual bone", wall)
+    return out
+
+
 def clearances_for(measured: dict[str, float], margins: Optional[dict[str, float]] = None) -> list[Clearance]:
     """Every known clearance in a fixed order, measured or not."""
     margins = margins or load_margins()
+    measured = normalise_clearances(measured)
     out = []
     for key, (margin_key, label) in CLEARANCES.items():
         value = measured.get(key)

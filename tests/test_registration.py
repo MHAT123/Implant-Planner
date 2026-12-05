@@ -111,8 +111,14 @@ def test_stl_in_wrong_units_is_refused_before_alignment(tmp_path):
 def public_case():
     if not LABELS.is_file():
         pytest.skip("public CBCT test data not available")
-    sitk = pytest.importorskip("SimpleITK")
-    measure = pytest.importorskip("skimage.measure")
+    pytest.importorskip("SimpleITK")
+    pytest.importorskip("skimage.measure")
+    return build_public_case()
+
+
+def build_public_case():
+    import SimpleITK as sitk
+    from skimage import measure
     from scipy.spatial import cKDTree
 
     img = sitk.ReadImage(str(LABELS))
@@ -158,19 +164,53 @@ def test_public_cbct_alignment(public_case, jaw, deg):
     assert err.max() < 0.3  # every scan point within 0.3 mm of where it truly belongs
 
 
-def test_public_cbct_partial_scan(public_case):
-    """Half-arch scan (right side only) must either align accurately or be refused, never silently wrong."""
-    case = public_case["lower"]
-    scan = case["scan_cbct"]
-    half = scan[scan[:, 0] < np.median(scan[:, 0])]
-    src = R.transform_points(np.linalg.inv(TRUTH), half)
-    res = R.register_points(src, case["target"])
+PARTIAL_CUTS = {
+    "right half": lambda x, lo, hi: x < (lo + hi) / 2,
+    "left half": lambda x, lo, hi: x >= (lo + hi) / 2,
+    "anterior sextant": lambda x, lo, hi: np.abs(x - (lo + hi) / 2) < 0.17 * (hi - lo),
+    "right posterior 30%": lambda x, lo, hi: x < lo + 0.3 * (hi - lo),
+    "left posterior 20%": lambda x, lo, hi: x > hi - 0.2 * (hi - lo),
+}
+
+
+@pytest.mark.parametrize("jaw", ["lower", "upper"])
+@pytest.mark.parametrize("cut", sorted(PARTIAL_CUTS))
+def test_public_cbct_partial_scan(public_case, jaw, cut):
+    """Half-arch, quadrant, sextant and posterior segments of the scan align to the full CBCT."""
+    scan = public_case[jaw]["scan_cbct"]
+    x = scan[:, 0]
+    part = scan[PARTIAL_CUTS[cut](x, x.min(), x.max())]
+    src = R.transform_points(np.linalg.inv(TRUTH), part)
+    res = R.register_points(src, public_case[jaw]["target"])
     err = np.linalg.norm(res.apply(src) - R.transform_points(TRUTH, src), axis=1)
-    print("partial:", res.report.codes(), f"TRE max {err.max():.3f}")
+    print(f"{jaw} {cut}: {res.report.facts['scan_extent']} rms {res.rms_mm:.3f} "
+          f"coverage {res.coverage:.2f} TRE max {err.max():.3f} mm")
+    assert res.ok, res.report.to_text()
+    assert err.max() < 0.3
+
+
+@pytest.mark.parametrize("jaw", ["lower", "upper"])
+def test_public_cbct_one_tooth_slice_is_never_silently_wrong(public_case, jaw):
+    """A sliver (about one tooth) is either aligned correctly or refused."""
+    scan = public_case[jaw]["scan_cbct"]
+    x = scan[:, 0]
+    part = scan[x > x.max() - 0.12 * (x.max() - x.min())]
+    src = R.transform_points(np.linalg.inv(TRUTH), part)
+    res = R.register_points(src, public_case[jaw]["target"])
+    err = np.linalg.norm(res.apply(src) - R.transform_points(TRUTH, src), axis=1)
+    print(f"{jaw} sliver: ok={res.ok} {res.report.codes()} TRE max {err.max():.2f}")
     if res.ok:
         assert err.max() < 0.3
-    else:
-        assert "low-coverage" in res.report.codes()
+
+
+@pytest.mark.parametrize("jaw", ["lower", "upper"])
+def test_public_cbct_wrong_jaw_half_arch_is_refused(public_case, jaw):
+    other = "upper" if jaw == "lower" else "lower"
+    scan = public_case[jaw]["scan_cbct"]
+    half = scan[scan[:, 0] < np.median(scan[:, 0])]
+    res = R.register_points(R.transform_points(np.linalg.inv(TRUTH), half), public_case[other]["target"])
+    print(f"half {jaw} scan on {other} jaw:", res.report.codes())
+    assert not res.ok
 
 
 def test_public_cbct_wrong_jaw_is_refused(public_case):
@@ -178,3 +218,26 @@ def test_public_cbct_wrong_jaw_is_refused(public_case):
     res = R.register_points(src, public_case["lower"]["target"])
     print("wrong jaw:", res.report.to_text())
     assert not res.ok
+
+
+def test_partial_scan_alignment_is_deterministic():
+    lab, geom = synthetic_jaw()
+    tgt = R.crown_surface_points(lab, geom, "lower")
+    part = tgt[tgt[:, 0] < np.median(tgt[:, 0])]
+    src = R.transform_points(np.linalg.inv(TRUTH), part[::2])
+    a, b = R.register_points(src, tgt), R.register_points(src.copy(), tgt.copy())
+    assert np.array_equal(a.matrix, b.matrix)
+    assert a.report.to_dict() == b.report.to_dict()
+
+
+def test_site_scan_support_between_teeth_and_past_the_end():
+    # scan points on a ring 8 mm around a vertical implant axis, with a 60 degree hole
+    ang = np.radians(np.arange(0, 360, 2.0))
+    ring = np.stack([8 * np.cos(ang), 8 * np.sin(ang), np.zeros_like(ang)], 1)
+    tris = np.repeat(ring[:, None, :], 3, axis=1)
+    inside = R.site_scan_support(tris[(np.degrees(ang) < 150) | (np.degrees(ang) > 210)], (0, 0, 0), (0, 0, 1))
+    assert inside["open_arc_deg"] < 70 and abs(inside["nearest_scan_mm"] - 8) < 1e-6
+    one_side = R.site_scan_support(tris[np.degrees(ang) < 90], (0, 0, 0), (0, 0, 1))
+    assert one_side["open_arc_deg"] > 260
+    none = R.site_scan_support(tris + [50, 0, 0], (0, 0, 0), (0, 0, 1))
+    assert none["open_arc_deg"] == 360.0 and none["nearest_scan_mm"] > 40
