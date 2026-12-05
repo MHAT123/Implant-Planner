@@ -19,6 +19,15 @@ import numpy as np
 from .models import Finding, ImplantSpec, PlannedImplant, ToothSite
 
 
+def implant_from_dict(d: dict) -> PlannedImplant:
+    """Inverse of placement.implant_to_dict (a saved manual change read back from case.json)."""
+    return PlannedImplant(
+        site_fdi=int(d["site_fdi"]), spec=ImplantSpec(**d["spec"]),
+        platform_lps=tuple(float(x) for x in d["platform_lps"]), apex_lps=tuple(float(x) for x in d["apex_lps"]),
+        status=d.get("status", "planned"), clearances_mm={k: float(v) for k, v in d.get("clearances_mm", {}).items()},
+        findings=[Finding(**f) for f in d.get("findings", [])], reason=d.get("reason", ""))
+
+
 def implant_frame(imp: PlannedImplant, site: ToothSite) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(axis apical, buccal, mesial) unit vectors for an implant at a site."""
     from .placement import _perp_frame, _unit

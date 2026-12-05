@@ -53,7 +53,7 @@ def _workspace(qtmod, tmp_path):
     hooks = Hooks()
     backend = install(hooks, WorkspaceBackend(cache_dir=str(tmp_path / "cache"), auto_download=False,
                                               model_finder=lambda: ""))
-    ws = DentalWorkspace(hooks=hooks)
+    ws = DentalWorkspace(hooks=hooks)  # the case library: tmp folder (conftest)
     ws.resize(480, 1000)
     ws.show()
     return ws, backend
@@ -150,11 +150,104 @@ def test_workspace_scan_to_guide_on_real_cbct(qtmod, no_dialogs, tmp_path, monke
     ws.undo()
     assert ws._implant(46).platform_lps == before.platform_lps
 
-    # export the guide for the plan as shown
+    # keep a real manual change that keeps every margin, then export the case as shown
+    for move in (Adjustment(mesial_mm=0.2), Adjustment(mesial_mm=-0.2), Adjustment(buccal_mm=-0.2), Adjustment(depth_mm=-0.2)):
+        ws.adjust(move)
+        if ws._implant(46).status == "planned":
+            break
+        ws.undo()
+    adjusted = ws._implant(46)
+    assert adjusted.status == "planned" and adjusted.platform_lps != before.platform_lps
     out = tmp_path / "export"
     monkeypatch.setattr(qt.QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(out)))
     ws.go("guide")
-    ws.export_guide()
-    assert (out / "lower" / "surgical_guide.stl").exists() and (out / "plan_lower.json").exists()
-    assert (out / "REPORT.html").exists() or (out / "REPORT.pdf").exists()
-    assert any(kind == "info" and "OK to print" in t for kind, t in no_dialogs), no_dialogs
+    result = ws.export_guide()
+    folder = Path(result["folder"])
+    assert folder.parent == out and folder.name.startswith(ws.case.case_id), result
+    assert (folder / "guide" / "lower" / "surgical_guide.stl").exists()
+    assert (folder / "plan" / "plan_lower.json").exists() and (folder / "plan" / "implant_46.stl").exists()
+    assert (folder / "REPORT.html").exists() and (folder / "models").is_dir() and (folder / "scans").is_dir()
+    assert Path(result["zip"]).exists() and (folder / "MANIFEST.txt").exists()
+    saved = json.loads((folder / "plan" / "plan_lower.json").read_text())
+    i46 = next(i for i in saved["implants"] if i["site_fdi"] == 46)
+    assert tuple(i46["platform_lps"]) == adjusted.platform_lps  # the export carries the manual change
+    assert any(kind == "box" and "OK to print" in t for kind, t in no_dialogs), no_dialogs
+    zip_bytes = Path(result["zip"]).read_bytes()
+
+    # Close Slicer (new workspace, new backend), reopen the case from the library: the plan is
+    # loaded again from the cached segmentation and the manual change at 46 is back, re-measured.
+    case_id = ws.case.case_id
+    ws.close()
+    ws2, backend2 = _workspace(qtmod, tmp_path)
+    assert ws2.step == "cases"
+    row = next(c for c in ws2.cases if c.case_id == case_id)
+    assert row.sites == (36, 46) and "46" in row.adjusted and row.stage == "guide"
+    ws2.open_case(row)
+    assert ws2.step == "guide", no_dialogs
+    back = ws2._implant(46)
+    assert back.platform_lps == adjusted.platform_lps and back.apex_lps == adjusted.apex_lps
+    assert back.spec == adjusted.spec and back.clearances_mm == adjusted.clearances_mm
+    assert any(f.code == "MANUAL" for f in back.findings)
+    assert ws2._implant(36) == next(p for p in backend2.plan(ws2.case) if p.site_fdi == 36)
+    # same plan, same export: byte-identical .zip
+    result2 = ws2.export_guide()
+    assert Path(result2["zip"]).read_bytes() == zip_bytes
+    # Reset to automatic drops the saved change
+    ws2.select_site(46)
+    ws2.reset_site()
+    assert ws2.library.load(case_id).adjusted == {}
+
+
+def test_drop_starts_a_case_that_survives_a_restart(qtmod, no_dialogs, tmp_path, monkeypatch):
+    """Drag a scanner folder onto the case list: a saved case; rename, reopen, add a scan, delete."""
+    from conftest import arch_mesh, make_ct_series, write_stl
+
+    qt, app = qtmod
+    drop = tmp_path / "From the CD"
+    make_ct_series(drop / "DICOM", n=12)
+    write_stl(drop / "lower.stl", arch_mesh())
+    ws, _ = _workspace(qtmod, tmp_path)
+    assert ws.step == "cases" and ws.panels["cases"].empty_hint.isVisibleTo(ws)
+
+    mime = qt.QMimeData()
+    mime.setUrls([qt.QUrl.fromLocalFile(str(drop))])
+    ev = qt.QDropEvent(qt.QPointF(10, 10), qt.Qt.CopyAction, mime, qt.Qt.LeftButton, qt.Qt.NoModifier)
+    ws.dropEvent(ev)
+    assert ws.step == "import" and ws.case.case_id == "IP-0001"
+    assert ws.case.inputs["lower"].endswith("lower.stl") and ws.case.patient == "From the CD"
+    assert "12 DICOM slices" in ws.panels["import"].status_line.text()
+
+    # dropping a second scan on the open case adds it to that case
+    extra = write_stl(tmp_path / "upper_jaw.stl", arch_mesh(1.1))
+    mime2 = qt.QMimeData()
+    mime2.setUrls([qt.QUrl.fromLocalFile(str(extra))])
+    ws.dropEvent(qt.QDropEvent(qt.QPointF(5, 5), qt.Qt.CopyAction, mime2, qt.Qt.LeftButton, qt.Qt.NoModifier))
+    assert ws.case.inputs["upper"].endswith("upper_jaw.stl")
+    assert ws.panels["import"].removers["upper"].isVisibleTo(ws)
+    ws.remove_input("upper")
+    assert "upper" not in ws.case.inputs
+
+    monkeypatch.setattr(qt.QInputDialog, "getText", staticmethod(lambda *a, **k: ("J.D.", True)))
+    ws.rename_case(ws.case)
+    assert ws.case_title.text() == "IP-0001  ·  J.D."
+    ws.go("cases")
+
+    ws2, _ = _workspace(qtmod, tmp_path)  # Slicer restarted
+    panel = ws2.panels["cases"]
+    assert panel.table.rowCount() == 1 and not panel.open_btn.isEnabled()
+    panel.search.setText("j.d")
+    assert panel.table.rowCount() == 1
+    panel.search.setText("nobody")
+    assert panel.table.rowCount() == 0
+    panel.search.setText("")
+    panel.table.selectRow(0)
+    assert panel.open_btn.isEnabled()
+    ws2.open_case(panel.selected())
+    assert ws2.step == "import" and ws2.case.inputs["lower"].endswith("lower.stl")
+
+    monkeypatch.setattr(qt.QMessageBox, "question", staticmethod(lambda *a, **k: qt.QMessageBox.No))
+    ws2.delete_case(ws2.case)
+    assert len(ws2.cases) == 1
+    monkeypatch.setattr(qt.QMessageBox, "question", staticmethod(lambda *a, **k: qt.QMessageBox.Yes))
+    ws2.delete_case(ws2.cases[0])
+    assert ws2.cases == [] and ws2.case is None and ws2.step == "cases"

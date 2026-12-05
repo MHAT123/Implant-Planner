@@ -12,10 +12,12 @@ and surgical plans should be cross-checked in cleared planning software.
 2. Put the case in one folder: the CBCT DICOM files (any sub-folder), and optionally the intraoral
    scans (STL; "upper"/"lower" in the file name helps, otherwise the jaw is found by fitting) and an X-ray.
 3. Double-click **Implant Planner** and choose the folder (on Windows you can drop the folder onto it).
-   Or in Slicer: **Modules > Dental > Implant Planner > Open clinical workspace**, choose (or drop) the
-   case folder and press **Run automatic plan**.
+   Or in Slicer: **Modules > Dental > Implant Planner > Open clinical workspace**, drop the case folder
+   onto the case list and press **Run automatic plan**. Every case is saved and can be reopened, adjusted
+   and exported later (see [Cases](#cases-import-saved-library-export)).
 
-You get, in `<case folder> plan` next to the case: the input checks, the segmentation and 3D models,
+You get, in the case's `plan` folder in the case library (`<case folder> plan` next to the case with
+`tools/run_pipeline.py` or `--in-place`): the input checks, the segmentation and 3D models,
 the scan aligned to the CBCT, the implant sites, the Neodent GM Helix plan with every margin, a
 surgical guide per jaw (when a scan of that jaw is given), and **REPORT.html**, a one-page summary
 that says in plain words what is ready and what to check. Command line, same result:
@@ -37,6 +39,34 @@ python tools/run_pipeline.py "D:\Scans\Patient 12"
   `run_debug.log`.
 - **Deterministic**: the same input gives byte-identical output folders (tested). `--device cpu`
   gives the same AI result on every computer; a GPU (the default when present) is faster.
+
+## Cases: import, saved library, export
+
+Every case is saved on this computer, in one folder per case (default `~/.implant-planner/cases`;
+**Change folder** on the case list moves new cases to, say, a backed-up practice drive). Nothing is
+uploaded anywhere. In the clinical workspace:
+
+- **New case**: drop the CBCT folder or the scanner's `.zip` onto the case list, with any STL scans
+  (full arch or quadrant/sextant parts) and an X-ray, or use **Choose folder** / **Choose files**.
+  Everything is sorted out automatically and *copied* into the case, so the case still opens after
+  the CD or USB stick is gone. A DICOM series spread over several folders is gathered back into one;
+  loose DICOM files, NIfTI/NRRD volumes and an existing segmentation are understood too. The patient's
+  initials, practice ID and scan date are read from the DICOM header (rename the case any time).
+- **Add to a case**: drop more files onto an open case (a second partial scan, an X-ray), or use
+  **Add files**; **Remove** takes one out. A new CBCT clears the sites and changes made on the old one.
+- **Reopen**: double-click a case in the list. It opens on the step where you left it; a planned case
+  loads its plan again in seconds (the segmentation is reused) with **your manual implant changes put
+  back** and re-measured. **Reset to automatic** drops a change.
+- **Export** (Guide step): one folder named after the case, plus a `.zip` of it to send to the lab:
+  `REPORT.html` (+ PDF in Slicer), `plan/` (plan JSON, one STL per implant, safety report),
+  `guide/<jaw>/surgical_guide.stl`, `models/` and `scans/` (anatomy and aligned scans), and
+  `MANIFEST.txt` with the SHA-256 of every file. Everything is the plan *as shown*, manual changes
+  included; all STL files are in the CBCT's DICOM coordinates. Same plan, byte-identical export.
+
+The Desktop launcher puts a dropped folder into the same library and runs the automatic plan, so the
+case is waiting in the case list when Slicer opens (`--in-place` keeps the old `<folder> plan` output).
+From the command line: `python tools/cases.py list`, `python tools/cases.py new <folder or files>`,
+`python tools/cases.py export IP-0007 <destination>`.
 
 ## What stage 1 does
 

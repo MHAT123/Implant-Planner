@@ -223,6 +223,9 @@ def stylesheet() -> str:
 #DentalWorkspace QFrame[role="row"] {{ background: {SURFACE_2}; border: 1px solid {LINE}; border-radius: 4px; }}
 #DentalWorkspace QFrame[role="row"] QWidget {{ background: transparent; }}
 #DentalWorkspace QFrame[role="row"][selected="true"] {{ background: {SURFACE_3}; border: 1px solid {ACCENT}; }}
+#DentalWorkspace QFrame[role="drop"] {{ background: {SURFACE_2}; border: 1px dashed {LINE_STRONG}; border-radius: 6px; }}
+#DentalWorkspace QFrame[role="drop"] QLabel {{ background: transparent; }}
+#DentalWorkspace QFrame[role="drop"][hover="true"] {{ border: 1px dashed {ACCENT}; background: {SURFACE_3}; }}
 
 #DentalWorkspace QPushButton {{
     background: {SURFACE_2}; color: {TEXT}; border: 1px solid {LINE_STRONG};
@@ -237,6 +240,7 @@ def stylesheet() -> str:
 #DentalWorkspace QPushButton[role="primary"]:disabled {{ background: {SURFACE_2}; color: {TEXT_3}; border-color: {LINE}; }}
 #DentalWorkspace QPushButton[role="quiet"] {{ background: transparent; border: none; color: {TEXT_2}; padding: 4px 6px; }}
 #DentalWorkspace QPushButton[role="quiet"]:hover {{ color: {TEXT}; }}
+#DentalWorkspace QPushButton[role="quiet"]:disabled {{ color: {TEXT_3}; }}
 #DentalWorkspace QPushButton[role="nudge"] {{
     font-family: {FONT_MONO}; padding: 4px 0; min-width: 34px; max-width: 34px;
 }}

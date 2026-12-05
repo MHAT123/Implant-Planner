@@ -94,3 +94,14 @@ def arch_mesh(scale=1.0):
 @pytest.fixture
 def ct_series(tmp_path):
     return make_ct_series(tmp_path / "ct")
+
+
+@pytest.fixture(autouse=True)
+def private_case_library(tmp_path_factory, monkeypatch):
+    """Tests never touch the real case library or settings in the user's home folder."""
+    root = tmp_path_factory.mktemp("library")
+    monkeypatch.setenv("IMPLANT_PLANNER_CASES", str(root / "cases"))
+    from ImplantPlannerLib import caselib
+
+    monkeypatch.setattr(caselib, "settings_path", lambda: root / "settings.json")
+    return root / "cases"

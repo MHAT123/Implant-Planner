@@ -9,6 +9,16 @@ generic chrome (toolbars, menu, status bar, Python console, data probe, logo, mo
 hidden and a dental view layout is shown: panoramic across the top, cross-section, axial and 3D
 below. **Exit** in the header puts every piece of Slicer back exactly as it was.
 
+## Cases
+
+The first step is the **case library**: a drop zone for a new case (CBCT folder, scanner `.zip`,
+STL scans, X-ray; **Choose folder** is the one primary action), a search box (reference, initials
+or patient ID), the saved cases with their scan date, sites and plan status, and below them **Open**,
+**Rename**, **Show files** and **Delete** for the selected case. The last line says where the cases
+are stored on this computer, with **Change folder**. Every change (inputs, sites, step, manual
+implant changes, export) is saved at once; there is no Save button. Dropping files onto any other
+step adds them to the open case. See `ImplantPlannerLib/caselib.py`.
+
 ## Visual rules
 
 - **Dark operatory palette.** Cool graphite surfaces (`#0F1113` to `#252A2F`), no gradients, no
@@ -34,7 +44,8 @@ below. **Exit** in the header puts every piece of Slicer back exactly as it was.
   distal, buccal, lingual, depth and tilt, not x/y/z. Implants read `Ø4.3 × 10 mm`.
 - **Measurements** always carry the unit and one decimal.
 - **Export is blocked** while any site is "Too close", and needs the sign-off box
-  "I have checked every site on the cross-sections".
+  "I have checked every site on the cross-sections". The export itself also refuses to design a
+  guide while any site is below a minimum.
 
 ## For the other modules: hooks
 
@@ -57,6 +68,9 @@ Clearance keys in `PlannedImplant.clearances_mm` that the UI understands:
 `"mandibular canal"`, `"adjacent root"`, `"adjacent implant"`, `"buccal bone"`, `"lingual bone"`.
 
 ## Screenshots: what is real
+
+The case list is drawn from a throw-away case library holding the demo cases; the storage folder
+shown on it is the default location on Windows.
 
 `tools/render_ui_screenshots.py` runs the **real workspace widget code** offscreen through
 PySide6 (a small shim stands in for Slicer's `qt` module). It was **not** rendered inside

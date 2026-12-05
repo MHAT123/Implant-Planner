@@ -26,7 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ImplantPlanner"))
 from ImplantPlannerLib.headless import HeadlessInputs, run  # noqa: E402
 
 
-def _progress_printer(stream=sys.stdout):
+def _progress_printer(stream=None):
+    stream = stream or sys.stdout  # looked up at call time (tests swap sys.stdout)
     marks = {"done": "OK", "skipped": "--", "warning": "!!", "failed": "XX"}
 
     def show(ev: dict) -> None:
