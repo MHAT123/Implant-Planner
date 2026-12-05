@@ -41,7 +41,7 @@ async function library(){
   if (!ok) $('#privacy').textContent = 'This browser does not allow this page to store cases (private window, or storage turned off). You can still open scans and case files and export your work, but nothing is kept after you close the page.';
   if (SERVER) { $('#serverBox').hidden = false; $('#serverText').textContent = SERVER.ai ? 'This page is served by the planner on this computer, so a scan you drop can be planned automatically here: segmentation, implant sites, implant sizes and the surgical guide. Nothing leaves the computer.'
     : 'This page is served by the planner on this computer. Automatic planning needs the AI model, which is not installed yet: run python install.py once. You can still open scans and plan by hand.'; }
-  try { const r = await fetch('sample/sample.ipcase', {method: 'HEAD'}); $('#sampleB').hidden = !r.ok; } catch (e) {}
+  $('#sampleB').hidden = !(await sampleUrl());
   $('#sampleB').onclick = sample;
   $('#pickDir').onclick = () => $('#dirIn').click(); $('#pickFiles').onclick = () => $('#fileIn').click();
   $('#dirIn').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) handleFiles(f); };
@@ -66,12 +66,32 @@ async function renderList(){
     if (op === 'backup') { busy('Packing the case', 'Scan and every adjustment in one file'); try { const rec = await IO.getCase(id); await IO.saveFile(`${rec.name.replace(/[^A-Za-z0-9._ -]+/g, '_')}.ipcase`, await IO.exportBackup(rec)); done(); } catch (e) { busyFail('Could not back up', e); } }
     if (op === 'del') { if (b.dataset.sure) { await IO.deleteCase(id); renderList(); } else { b.dataset.sure = '1'; b.textContent = 'Delete for good?'; b.classList.add('bad'); setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Delete'; b.classList.remove('bad'); } }, 4000); } } };
 }
+// The sample ships as sample.ipcase from the local server, or packed into an RGB PNG
+// (4-byte length, then the bytes) where only image types can be served.
+async function sampleUrl(){
+  for (const u of ['sample/sample.ipcase', 'sample/sample.png']) { try { const r = await fetch(u, {method: 'HEAD'}); if (r.ok) return u; } catch (e) {} }
+  return null;
+}
+async function fetchBytes(u){
+  const r = await fetch(u); if (!r.ok) throw new Error('sample not found');
+  const total = +r.headers.get('content-length') || 0, rd = r.body.getReader(), parts = []; let got = 0;
+  for (;;) { const {done: d, value} = await rd.read(); if (d) break; parts.push(value); got += value.length; if (total) $('#busyBar').style.width = Math.round(got / total * 100) + '%'; }
+  return new Blob(parts);
+}
+async function unpackPng(blob){
+  const bm = await createImageBitmap(blob, {colorSpaceConversion: 'none', premultiplyAlpha: 'none'});
+  const c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d', {willReadFrequently: true}); g.drawImage(bm, 0, 0);
+  const px = g.getImageData(0, 0, bm.width, bm.height).data, n = bm.width * bm.height, rgb = new Uint8Array(n * 3);
+  for (let i = 0, j = 0; i < n; i++, j += 3) { rgb[j] = px[i * 4]; rgb[j + 1] = px[i * 4 + 1]; rgb[j + 2] = px[i * 4 + 2]; }
+  const len = new DataView(rgb.buffer).getUint32(0, true);
+  if (len > rgb.length - 4) throw new Error('sample image is damaged');
+  return new Blob([rgb.subarray(4, 4 + len)]);
+}
 async function sample(){
   busy('Getting the sample case', 'A public scan with an automatic plan', 0);
-  try { const r = await fetch('sample/sample.ipcase'); if (!r.ok) throw new Error('sample not found');
-    const total = +r.headers.get('content-length') || 0, rd = r.body.getReader(), parts = []; let got = 0;
-    for (;;) { const {done: d, value} = await rd.read(); if (d) break; parts.push(value); got += value.length; if (total) $('#busyBar').style.width = Math.round(got / total * 100) + '%'; }
-    const rec = await IO.importPackage(new File(parts, 'sample.ipcase')); rec.name = 'Sample case (public scan)'; await IO.putCase(rec); IO.askPersist(); location.hash = rec.id;
+  try { const u = await sampleUrl(); if (!u) throw new Error('sample not found');
+    let b = await fetchBytes(u); if (u.endsWith('.png')) b = await unpackPng(b);
+    const rec = await IO.importPackage(new File([b], 'sample.ipcase')); rec.name = 'Sample case (public scan)'; await IO.putCase(rec); IO.askPersist(); location.hash = rec.id;
   } catch (e) { busyFail('Could not get the sample', e); }
 }
 
