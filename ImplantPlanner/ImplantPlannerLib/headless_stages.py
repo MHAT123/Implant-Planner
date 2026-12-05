@@ -242,7 +242,22 @@ def plan_implants(ctx: dict) -> dict:
 
 # ------------------------------------------------------------------ 4. surgical guide
 
+def cbct_guide_surface(labels, geometry, jaw: str, plans, out: Path):
+    """Build the CBCT tooth/gum surface a CBCT-only guide sits on. Returns (stl path, GuideSettings)."""
+    from . import cbct_guide as CG
+    from . import guide as G
+
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    surface = out / "cbct_crown_surface.stl"
+    platforms = [p.platform_lps for p in plans if p.status != "not-possible" and jaw_of(p.site_fdi) == jaw]
+    CG.write_crown_surface(labels, geometry, jaw, surface, platforms)
+    settings = G.GuideSettings.from_table(G.load_sleeve_table(), intaglio_offset_mm=CG.guide_offset_mm(geometry))
+    return str(surface), settings
+
+
 def design_guides(ctx: dict) -> dict:
+    from . import cbct_guide as CG
     from . import guide as G
 
     inputs = ctx["inputs"]
@@ -255,11 +270,19 @@ def design_guides(ctx: dict) -> dict:
         return {"skipped": "no implant to guide"}
     aligned = ctx.get("aligned_scans", {})
     guides, attention = {}, []
+    cbct_ok = getattr(inputs, "cbct_guide", False)
     for jaw in jaws:
-        if jaw not in aligned:
-            attention.append(f"no aligned {jaw} scan, so no {jaw} guide (add the {jaw} intraoral scan STL)")
-            continue
         out = Path(ctx["output_folder"]) / "guide" / jaw
+        cbct_only = jaw not in aligned
+        if cbct_only and not cbct_ok:
+            attention.append(f"no aligned {jaw} scan, so no {jaw} guide (add the {jaw} intraoral scan STL, "
+                             "or allow a CBCT-only guide, lower precision)")
+            continue
+        settings = None
+        if cbct_only:
+            surface, settings = cbct_guide_surface(ctx["labels"], ctx["geometry"], jaw, plans, out)
+            aligned = dict(aligned, **{jaw: surface})
+            attention.append(f"{jaw} guide is CBCT-only (no {jaw} scan): LOWER PRECISION, check the fit before surgery")
         plan_path = plan_dir / f"plan_{jaw}.json"
         # A partial scan may not reach every implant: a sleeve needs scan surface on the
         # site and around it. Sites outside the scan get no sleeve and are named.
@@ -270,10 +293,13 @@ def design_guides(ctx: dict) -> dict:
         if plan_path is None:
             continue
         ctx.get("log", print)(f"  designing the {jaw} guide...")
-        rep = G.run(aligned[jaw], plan_path, out)
+        rep = G.run(aligned[jaw], plan_path, out, settings)
+        if cbct_only:
+            rep = CG.mark_report(out, rep, ctx["geometry"])
         guides[jaw] = {
             "ok_to_print": rep["ok_to_print"],
-            "stl": f"guide/{jaw}/surgical_guide.stl",
+            "cbct_only": cbct_only,
+            "stl": f"guide/{jaw}/{CG.STL_NAME if cbct_only else 'surgical_guide.stl'}",
             "sleeves": [{k: s[k] for k in ("site_fdi", "sleeve", "reference", "offset", "inner_mm", "verified") if k in s}
                         for s in rep["sleeves"]],
             "findings": [f"[{f['level']}] {f['message']}" for f in rep["findings"] if f["level"] != "INFO"],
@@ -285,7 +311,8 @@ def design_guides(ctx: dict) -> dict:
     if not guides:
         return {"skipped": "; ".join(attention) or "no guide designed", "attention": attention}
     return {"guides": guides, "attention": attention,
-            "message": ", ".join(f"{j} guide {'OK to print' if g['ok_to_print'] else 'NOT OK'}" for j, g in guides.items())}
+            "message": ", ".join(f"{j} guide{' (CBCT-only, lower precision)' if g.get('cbct_only') else ''} "
+                                 f"{'OK to print' if g['ok_to_print'] else 'NOT OK'}" for j, g in guides.items())}
 
 
 # Limits for "the scan covers this implant site" (partial scans).

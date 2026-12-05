@@ -301,6 +301,12 @@ class ImportPanel(qt.QWidget):
         here.clicked.connect(lambda: shell.add_site_at_crosshair())
         sl_.addWidget(here)
         lay.addWidget(srow)
+        self.cbct_guide = qt.QCheckBox("CBCT-only guide when a jaw has no scan (lower precision)")
+        self.cbct_guide.setToolTip("Without an intraoral scan the guide is built on the CBCT tooth surface. "
+                                   "Its fit depends on the voxel size and metal artefacts, and the gum is assumed. "
+                                   "The guide, its file name and the report are marked LOWER PRECISION.")
+        self.cbct_guide.toggled.connect(lambda on: shell.set_cbct_guide(on))
+        lay.addWidget(self.cbct_guide)
 
         lay.addSpacing(8)
         lay.addWidget(label("AUTOMATIC STEPS", "caption"))
@@ -337,6 +343,9 @@ class ImportPanel(qt.QWidget):
         """findings: key -> (status, text) from the import checks."""
         self.sites_edit.setText(" ".join(case.inputs.get("sites", [])))
         scans = all_scans(case.inputs)
+        self.cbct_guide.blockSignals(True)
+        self.cbct_guide.setChecked(bool(case.inputs.get("cbct_guide", False)))
+        self.cbct_guide.blockSignals(False)
         for key, (detail, mark) in self.rows.items():
             path = case.inputs.get(key, "")
             status, text = findings.get(key, ("unmeasured", "Not added" if not path else os.path.basename(path)))
@@ -1069,6 +1078,13 @@ class DentalWorkspace(qt.QFrame):
         p = self.panels["import"]
         if isinstance(p, ImportPanel):
             p.status_line.setText(" ".join(notes))
+
+    def set_cbct_guide(self, on: bool):
+        """Allow a CBCT-only (lower precision) guide for a jaw that has no intraoral scan."""
+        if self.case is None:
+            return
+        self.case.inputs["cbct_guide"] = bool(on)
+        self.save_case()
 
     def set_sites(self, text):
         if self.case is None:

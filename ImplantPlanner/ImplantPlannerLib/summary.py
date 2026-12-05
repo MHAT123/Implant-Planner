@@ -53,6 +53,10 @@ def verdict(report: dict) -> dict:
     implants = plan.get("implants", [])
     n_ok = sum(1 for i in implants if i["status"] != "not-possible")
     guides = guide.get("guides", {})
+    guide_state, _, guide_why = _stage(report, "surgical_guide")
+    planned_jaws = sorted({"lower" if i["site_fdi"] // 10 in (3, 4) else "upper"
+                           for i in implants if i["status"] != "not-possible"})
+    no_guide = [j for j in planned_jaws if j not in guides]
     problems = [k for k, _ in STAGE_TITLES if _stage(report, k)[0] in ("failed", "attention")]
     seg_warn = any(f["level"] == "WARNING" for c in report.get("checks", []) for f in c.get("findings", []))
     parts = []
@@ -61,9 +65,18 @@ def verdict(report: dict) -> dict:
     else:
         parts.append("segmentation done, no implants planned")
     if guides:
-        parts.append(", ".join(f"{j} guide {'OK to print' if g['ok_to_print'] else 'NOT OK to print'}"
+        parts.append(", ".join(f"{j} guide{' CBCT-only (LOWER PRECISION)' if g.get('cbct_only') else ''} "
+                               f"{'OK to print' if g['ok_to_print'] else 'NOT OK to print'}"
                                for j, g in sorted(guides.items())))
-    state = "review" if (problems or seg_warn or not implants or n_ok < len(implants)) else "ready"
+    for j in no_guide:
+        if guide_why == "turned off":
+            parts.append(f"no {j} guide (guide turned off)")
+        elif "outside" in guide_why or "does not reach" in guide_why:
+            parts.append(f"no {j} guide (the {j} scan does not cover the implants)")
+        else:
+            parts.append(f"NO {j.upper()} GUIDE: no {j} intraoral scan (add one, or allow a CBCT-only guide)")
+    cbct_only = any(g.get("cbct_only") for g in guides.values())
+    state = "review" if (problems or seg_warn or not implants or n_ok < len(implants) or no_guide or cbct_only) else "ready"
     if not implants:
         sites_state, _, why = _stage(report, "implant_sites")
         if sites_state == "skipped":
@@ -105,6 +118,10 @@ def build_text(report: dict) -> str:
     _, guide, _ = _stage(report, "surgical_guide")
     for jaw, g in sorted(guide.get("guides", {}).items()):
         lines += ["", f"{jaw.capitalize()} guide: {'OK TO PRINT' if g['ok_to_print'] else 'DO NOT PRINT'}  ({g['stl']})"]
+        if g.get("cbct_only"):
+            from .cbct_guide import BANNER
+
+            lines.append(f"  {BANNER}")
         for s in g["sleeves"]:
             lines.append(f"  Site {s['site_fdi']}: {s['sleeve']} sleeve {s['reference']}, {s['offset']}"
                          + ("" if s.get("verified", True) else "  [sleeve size not verified: measure before printing]"))
@@ -173,6 +190,10 @@ def build_html(report: dict) -> str:
     for jaw, g in sorted(guide.get("guides", {}).items()):
         o.append(f"<h2>{jaw.capitalize()} surgical guide: <span class='{'ok' if g['ok_to_print'] else 'bad'}'>"
                  f"{'OK to print' if g['ok_to_print'] else 'DO NOT PRINT'}</span></h2>")
+        if g.get("cbct_only"):
+            from .cbct_guide import BANNER
+
+            o.append(f"<div class='banner review'>{e(BANNER)}</div>")
         o.append(f"<div>File: <code>{e(g['stl'])}</code></div><ul>")
         for s in g["sleeves"]:
             o.append(f"<li>Site {s['site_fdi']}: {e(s['sleeve'])} sleeve {e(s['reference'])}, {e(s['offset'])}"

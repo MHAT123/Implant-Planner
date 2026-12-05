@@ -316,3 +316,47 @@ def test_fully_automatic_sites_and_dentist_choice(tmp_path):
     assert run_pipeline.main([str(case), "--no-stl", "--no-guide", "-q", "--only-sites", "46", "-o", str(tmp_path / "one")]) == 0
     rep = json.loads((tmp_path / "one" / "run_report.json").read_text())
     assert [i["site_fdi"] for i in rep["stages"]["implant_planning"]["result"]["implants"]] == [46]
+
+
+@pytest.mark.skipif(REAL_CBCT is None, reason="run: python tools/fetch_datasets.py slicer-cbct-dental-surgery")
+def test_cbct_only_case_says_no_guide_or_makes_a_lower_precision_one(tmp_path):
+    """CBCT only (no intraoral scan): the report's top line says there is no guide. With
+    --cbct-guide a guide is made on the CBCT tooth surface, marked LOWER PRECISION in the
+    file name, guide_report.txt and REPORT.html, and the run is byte-identical twice."""
+    import evaluate
+    import run_pipeline
+    import make_demo_case
+    from ImplantPlannerLib import cbct_guide as CG
+
+    case = tmp_path / "Patient CBCT only"
+    make_demo_case.main(REAL_CBCT, REF_LABELS, case)
+    for name in ("lower_scan.stl", "truth.json"):
+        (case / name).unlink()
+
+    assert run_pipeline.main([str(case), "--no-stl", "-q", "-o", str(tmp_path / "plain")]) == 0
+    head = _headline(tmp_path / "plain")
+    assert "NO LOWER GUIDE" in head and "CBCT-only guide" in head, head
+    assert not (tmp_path / "plain" / "guide" / "lower").exists()
+
+    res = evaluate.determinism([str(case), "--no-stl", "--cbct-guide"], str(tmp_path / "det"))
+    assert res["identical"], res["differ"]
+    assert res["exit_codes"] == [0, 0]
+    out = tmp_path / "det" / "run1"
+    rep = json.loads((out / "run_report.json").read_text())
+    g = rep["stages"]["surgical_guide"]["result"]["guides"]["lower"]
+    assert g["cbct_only"] and g["ok_to_print"] and [s["site_fdi"] for s in g["sleeves"]] == [36, 46]
+    assert g["stl"] == f"guide/lower/{CG.STL_NAME}" and "LOWER-PRECISION" in CG.STL_NAME
+    assert (out / g["stl"]).exists() and not (out / "guide" / "lower" / "surgical_guide.stl").exists()
+    greport = (out / "guide" / "lower" / "guide_report.txt").read_text()
+    assert greport.startswith(CG.BANNER) and "OK TO PRINT (CBCT-only, lower precision" in greport
+    gj = json.loads((out / "guide" / "lower" / "guide_report.json").read_text())
+    assert "LOWER PRECISION" in gj["source"] and gj["precision_note"] == CG.BANNER
+    head = _headline(out)
+    assert "CBCT-only (LOWER PRECISION)" in head and "Ready for your review" not in head, head
+    assert "LOWER PRECISION" in (out / "REPORT.html").read_text()
+
+
+def _headline(out):
+    from ImplantPlannerLib.headless import report_verdict
+
+    return report_verdict(json.loads((out / "run_report.json").read_text()))["headline"]

@@ -251,3 +251,43 @@ def test_drop_starts_a_case_that_survives_a_restart(qtmod, no_dialogs, tmp_path,
     monkeypatch.setattr(qt.QMessageBox, "question", staticmethod(lambda *a, **k: qt.QMessageBox.Yes))
     ws2.delete_case(ws2.cases[0])
     assert ws2.cases == [] and ws2.case is None and ws2.step == "cases"
+
+
+@pytest.mark.skipif(REAL_CBCT is None, reason="needs the PreDentalSurgery CBCT (tools/fetch_datasets.py)")
+def test_workspace_cbct_only_guide_switch(qtmod, no_dialogs, tmp_path, monkeypatch):
+    """CBCT-only case in the workspace: the verdict says there is no guide; ticking
+    'CBCT-only guide' exports a guide marked LOWER PRECISION."""
+    import make_demo_case
+    from ImplantPlannerLib import cbct_guide as CG
+    from ImplantPlannerLib.ui.shell import ImportPanel
+
+    qt, app = qtmod
+    case = tmp_path / "Patient 4"
+    make_demo_case.main(REAL_CBCT, ROOT / "tests" / "data" / "PreDentalSurgery_labels.nii.gz", case)
+    for name in ("lower_scan.stl", "truth.json"):
+        (case / name).unlink()
+    ws, backend = _workspace(qtmod, tmp_path)
+    ws.choose_case_folder(str(case))
+    ws.run_automatic()
+    app.processEvents()
+    assert [i.site_fdi for i in ws.plan] == [36, 46]
+    assert "NO LOWER GUIDE" in ws.last_verdict["headline"]
+
+    out = tmp_path / "export"
+    monkeypatch.setattr(qt.QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(out)))
+    ws.go("guide")
+    result = ws.export_guide()
+    folder = Path(result["folder"])
+    assert not (folder / "guide" / "lower").exists()
+    assert any("CBCT-only guide" in t for _, t in no_dialogs), no_dialogs
+
+    panel = ws.panels["import"]
+    assert isinstance(panel, ImportPanel)
+    panel.cbct_guide.setChecked(True)
+    assert ws.case.inputs["cbct_guide"] is True
+    no_dialogs.clear()
+    ws.export_guide()
+    assert (folder / "guide" / "lower" / CG.STL_NAME).exists()
+    assert (folder / "guide" / "lower" / "guide_report.txt").read_text().startswith(CG.BANNER)
+    assert any(kind == "box" and "LOWER PRECISION" in t and "OK to print" in t for kind, t in no_dialogs), no_dialogs
+    assert ws.library.load(ws.case.case_id).inputs["cbct_guide"] is True  # the switch is saved with the case

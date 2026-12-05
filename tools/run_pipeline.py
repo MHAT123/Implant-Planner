@@ -71,7 +71,7 @@ def build_inputs(a) -> tuple[HeadlessInputs | None, list[str]]:
         cbct=cbct, output_folder=output, labels=labels, nnunet_model=model, device=a.device,
         upper_stl=a.upper_stl, lower_stl=a.lower_stl, scans=scans, xray=xray,
         export_stl=not a.no_stl, sites=a.site, auto_sites=not a.no_auto_sites,
-        design_guide=not a.no_guide, cache_dir=cache,
+        design_guide=not a.no_guide, cbct_guide=a.cbct_guide, cache_dir=cache,
         selected_sites=None if a.only_sites is None else [int(x) for x in a.only_sites.replace(" ", "").split(",") if x],
     ), notes
 
@@ -95,6 +95,8 @@ def main(argv=None) -> int:
     ap.add_argument("--only-sites", default=None, metavar="36,46",
                     help="plan exactly these detected sites (your confirmed choice) instead of the automatic selection")
     ap.add_argument("--no-guide", action="store_true", help="skip the surgical guide")
+    ap.add_argument("--cbct-guide", action="store_true",
+                    help="no intraoral scan for a jaw: design its guide on the CBCT tooth surface (LOWER PRECISION)")
     ap.add_argument("--no-stl", action="store_true", help="skip STL export of the anatomy (faster)")
     ap.add_argument("--no-cache", action="store_true", help="always run the AI, never reuse an earlier segmentation")
     ap.add_argument("--cache-dir", default="", help="segmentation cache folder (default ~/.implant-planner/cache)")
