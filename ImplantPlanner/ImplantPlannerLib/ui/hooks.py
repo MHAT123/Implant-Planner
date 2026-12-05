@@ -30,6 +30,10 @@ guide_export       fn(case, plan, out_dir)                      list[str] or dic
 report_export      fn(case, plan, out_dir)                      str (pdf or html path)
 viewer_layout      fn(layout_manager)                           None (installs views)
 focus_site         fn(case, fdi)                                None (moves the views)
+has_result         fn(case)                                     bool (a run is loaded for it)
+current_plan       fn(case)                                     list[PlannedImplant] with manual changes
+export_case        fn(case, plan, dest, guide=, report=,        dict(folder, zip, files, ok, message)
+                   models=, make_zip=)
 =================  ===========================================  =========================
 
 Step panels: ``HOOKS.panel("adjust", factory)`` replaces the built-in panel
@@ -54,7 +58,7 @@ STEP_TITLES = {
 }
 PROVIDERS = (
     "run_case", "import_checks", "sites", "dentition", "plan", "implant_library", "adjust",
-    "guide_export", "report_export", "viewer_layout", "focus_site",
+    "guide_export", "report_export", "viewer_layout", "focus_site", "has_result", "current_plan", "export_case",
 )
 EVENTS = ("case-opened", "step-changed", "site-selected", "plan-changed", "guide-exported")
 

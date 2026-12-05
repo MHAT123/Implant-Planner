@@ -9,30 +9,15 @@ invented numbers.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import os
 from typing import Optional
 
 import qt
 
+from ..caselib import CaseLibrary, CaseSummary, all_scans, load_settings, save_setting
 from . import theme as T
 from .hooks import HOOKS, STEP_TITLES, STEPS, Adjustment, NotProvided
 from .widgets import ClearanceGauge, StatusMark, ToothChart, legend_row, LOWER, UPPER
-
-
-@dataclass
-class CaseSummary:
-    """What the case list and header need to know about a case."""
-
-    case_id: str                     # anonymised reference, e.g. "IP-0142"
-    patient: str = ""                # initials or reference; never shown in full by default
-    scan_date: str = ""              # ISO date of the CBCT
-    scan: str = ""                   # "CBCT 0.5 mm, 360 x 360 x 330"
-    inputs: dict = field(default_factory=dict)   # "cbct" / "upper" / "lower" / "xray" -> path
-    missing_teeth: tuple = ()        # FDI numbers
-    sites: tuple = ()                # FDI numbers with a planned implant
-    status: str = "unmeasured"       # worst clearance status of the plan
-    stage: str = "import"            # step the case was left on
-    modified: str = ""
 
 
 # ----------------------------------------------------------------- helpers --
@@ -99,19 +84,42 @@ def unavailable(text, detail):
 # ----------------------------------------------------------------- panels --
 
 class CasesPanel(qt.QWidget):
+    """The case library: drop zone for a new case, the saved cases, and what to do with one."""
+
     def __init__(self, shell):
         super().__init__()
         self.shell = shell
-        lay = vbox(self, (16, 16, 16, 16), 12)
-        top = hbox(spacing=8)
+        lay = vbox(self, (16, 16, 16, 16), 10)
+
+        self.drop = qt.QFrame()
+        self.drop.setProperty("role", "drop")
+        dl = vbox(self.drop, (16, 14, 16, 14), 6)
+        dl.addWidget(label("New case", "title"))
+        text = label("Drop the CBCT folder or the scanner's .zip here, with any STL scans (full arch or partial) "
+                     "and an X-ray. Everything is found automatically and copied into the case.", "label")
+        text.setWordWrap(True)
+        dl.addWidget(text)
+        row = hbox(spacing=8)
+        folder = button("Choose folder", "primary")
+        folder.setToolTip("A folder with the CBCT (DICOM, any sub-folder), scans (STL) and X-ray")
+        folder.clicked.connect(lambda: shell.new_case_from_dialog(folders=True))
+        files = button("Choose files", None)
+        files.setToolTip("A .zip from the scanner, STL scans, an X-ray, or a NIfTI/NRRD volume")
+        files.clicked.connect(lambda: shell.new_case_from_dialog(folders=False))
+        empty = button("Empty case", "quiet")
+        empty.setToolTip("Start a case and add the files on the Import step")
+        empty.clicked.connect(lambda: shell.new_case())
+        row.addWidget(folder)
+        row.addWidget(files)
+        row.addStretch(1)
+        row.addWidget(empty)
+        dl.addLayout(row)
+        lay.addWidget(self.drop)
+
         self.search = qt.QLineEdit()
-        self.search.setPlaceholderText("Find by case reference or initials")
+        self.search.setPlaceholderText("Find by case reference, initials or patient ID")
         self.search.textChanged.connect(self.refresh)
-        top.addWidget(self.search, 1)
-        new = button("New case", "primary")
-        new.clicked.connect(lambda: shell.new_case())
-        top.addWidget(new)
-        lay.addLayout(top)
+        lay.addWidget(self.search)
 
         self.table = qt.QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["CASE", "CBCT", "SITES", "PLAN"])
@@ -124,16 +132,63 @@ class CasesPanel(qt.QWidget):
         hh = self.table.horizontalHeader()
         hh.setStretchLastSection(True)
         hh.setDefaultAlignment(qt.Qt.AlignLeft | qt.Qt.AlignVCenter)
-        self.table.setColumnWidth(0, 130)
-        self.table.setColumnWidth(1, 104)
+        self.table.setColumnWidth(0, 150)
+        self.table.setColumnWidth(1, 96)
         self.table.setColumnWidth(2, 84)
         self.table.cellDoubleClicked.connect(lambda r, c: shell.open_case(self._rows[r]))
+        self.table.itemSelectionChanged.connect(self._selection_changed)
         lay.addWidget(self.table, 1)
-        lay.addWidget(label("Double-click a case to open it where you left off.", "hint"))
+
+        self.empty_hint = label("No saved cases yet. Drop a CBCT folder above to start the first one.", "hint")
+        lay.addWidget(self.empty_hint)
+        actions = hbox(spacing=8)
+        self.open_btn = button("Open", None)
+        self.open_btn.setToolTip("Open the case where you left it (double-click does the same)")
+        self.open_btn.clicked.connect(lambda: self.selected() and shell.open_case(self.selected()))
+        self.rename_btn = button("Rename", "quiet")
+        self.rename_btn.setToolTip("Change the patient initials or reference shown for this case")
+        self.rename_btn.clicked.connect(lambda: self.selected() and shell.rename_case(self.selected()))
+        self.files_btn = button("Show files", "quiet")
+        self.files_btn.setToolTip("Open the case folder: inputs, plan, report and guide files")
+        self.files_btn.clicked.connect(lambda: self.selected() and shell.show_files(self.selected()))
+        self.delete_btn = button("Delete", "quiet")
+        self.delete_btn.setToolTip("Delete the case and its files from this computer")
+        self.delete_btn.clicked.connect(lambda: self.selected() and shell.delete_case(self.selected()))
+        for b in (self.open_btn, self.rename_btn, self.files_btn):
+            actions.addWidget(b)
+        actions.addStretch(1)
+        actions.addWidget(self.delete_btn)
+        lay.addLayout(actions)
+
+        where = hbox(spacing=8)
+        self.where = label("", "hint")
+        self.where.setWordWrap(True)
+        where.addWidget(self.where, 1)
+        change = button("Change folder", "quiet")
+        change.setToolTip("Keep the case library somewhere else, for example a practice drive that is backed up")
+        change.clicked.connect(lambda: shell.change_library())
+        where.addWidget(change)
+        self.where_row = qt.QWidget()
+        self.where_row.setLayout(where)
+        lay.addWidget(self.where_row)
         self._rows = []
         self.refresh()
 
+    def selected(self):
+        r = self.table.currentRow()
+        r = r() if callable(r) else r
+        return self._rows[r] if 0 <= r < len(self._rows) and self.table.selectionModel().hasSelection() else None
+
+    def _selection_changed(self):
+        on = self.selected() is not None
+        for b in (self.open_btn, self.rename_btn, self.files_btn, self.delete_btn):
+            b.setEnabled(on)
+
     def refresh(self, *_):
+        lib = self.shell.library
+        self.where_row.setVisible(lib is not None)
+        if lib is not None:
+            self.where.setText(f"Saved on this computer only, in {lib.root}. Nothing is uploaded.")
         q = self.search.text.strip().lower() if not callable(self.search.text) else self.search.text().strip().lower()
         self._rows = [c for c in self.shell.cases if q in c.case_id.lower() or q in c.patient.lower()]
         self.table.setRowCount(len(self._rows))
@@ -141,15 +196,20 @@ class CasesPanel(qt.QWidget):
             cell = qt.QWidget()
             l = vbox(cell, (8, 4, 0, 4), 0)
             l.addWidget(label(c.case_id, "title"))
-            l.addWidget(label(c.patient, "hint"))
+            l.addWidget(label(c.patient or "no name", "hint"))
             self.table.setCellWidget(r, 0, cell)
             self.table.setCellWidget(r, 1, self._wrap(label(c.scan_date or "-", "body")))
             sites = " ".join(str(s) for s in c.sites) if c.sites else "-"
             self.table.setCellWidget(r, 2, self._wrap(label(sites, "body")))
             word = {"import": "Not planned", "review": "To review", "adjust": "In progress",
                     "guide": "Guide ready"}.get(c.stage, c.stage)
+            if c.adjusted and c.stage != "import":
+                word += ", adjusted"
             self.table.setCellWidget(r, 3, self._wrap(StatusMark(c.status, word)))
             self.table.setRowHeight(r, 52)
+        self.empty_hint.setVisible(not self.shell.cases)
+        self.table.clearSelection()
+        self._selection_changed()
 
     @staticmethod
     def _wrap(w):
@@ -174,13 +234,19 @@ class ImportPanel(qt.QWidget):
         lay = vbox(self, (16, 16, 16, 16), 8)
         top = hbox(spacing=8)
         top.addWidget(label("INPUTS", "caption"), 1)
-        folder = button("Choose case folder", "quiet")
-        folder.setToolTip("One folder with the CBCT (DICOM, any sub-folder), scans (STL) and X-ray: everything is "
-                          "found automatically. You can also drop the folder onto this panel.")
+        folder = button("Add folder", "quiet")
+        folder.setToolTip("A folder with the CBCT (DICOM, any sub-folder), scans (STL) and X-ray: everything is "
+                          "found automatically. You can also drop folders and files onto this panel.")
         folder.clicked.connect(lambda: shell.choose_case_folder())
         top.addWidget(folder)
+        files = button("Add files", "quiet")
+        files.setToolTip("STL scans (full or partial), an X-ray, a .zip from the scanner or a volume file")
+        files.clicked.connect(lambda: shell.add_files())
+        top.addWidget(files)
         lay.addLayout(top)
+        lay.addWidget(label("Drop files here to add them to this case.", "hint"))
         self.rows = {}
+        self.removers = {}
         for key, title, kind, required in self.ROWS:
             row = qt.QFrame()
             row.setProperty("role", "row")
@@ -198,11 +264,19 @@ class ImportPanel(qt.QWidget):
             rl.addLayout(text, 1)
             mark = StatusMark("unmeasured", "")
             rl.addWidget(mark)
+            remove = None
+            if not required:
+                remove = button("Remove", "quiet")
+                remove.setToolTip(f"Take the {title.lower()} out of this case")
+                remove.clicked.connect(lambda _=False, k=key: shell.remove_input(k))
+                remove.setVisible(False)
+                rl.addWidget(remove)
             choose = button("Choose", "quiet")
             choose.clicked.connect(lambda _=False, k=key: shell.choose_input(k))
             rl.addWidget(choose)
             lay.addWidget(row)
             self.rows[key] = (detail, mark)
+            self.removers[key] = remove
 
         # Manual implant sites: used until automatic site detection is installed, and to
         # add or replace a site. "FDI:x,y,z" in DICOM (LPS) mm, separated by spaces.
@@ -268,14 +342,28 @@ class ImportPanel(qt.QWidget):
     def show_case(self, case: CaseSummary, findings: dict):
         """findings: key -> (status, text) from the import checks."""
         self.sites_edit.setText(" ".join(case.inputs.get("sites", [])))
+        scans = all_scans(case.inputs)
         self.cbct_guide.blockSignals(True)
         self.cbct_guide.setChecked(bool(case.inputs.get("cbct_guide", False)))
         self.cbct_guide.blockSignals(False)
         for key, (detail, mark) in self.rows.items():
             path = case.inputs.get(key, "")
-            status, text = findings.get(key, ("unmeasured", "Not added" if not path else path))
+            status, text = findings.get(key, ("unmeasured", "Not added" if not path else os.path.basename(path)))
+            if key in ("upper", "lower"):
+                more = [os.path.basename(p) for jaw, p in scans if jaw == key and p != path]
+                if more:
+                    text += "  +  " + ", ".join(more)
+                    if not path:
+                        text = ", ".join(more)
+                        status = "unmeasured"
             detail.setText(text)
             mark.setStatus(status, "")
+            remover = self.removers.get(key)
+            if remover is not None:
+                remover.setVisible(bool(path) or (key in ("upper", "lower") and any(j == key for j, _ in scans)))
+        unknown = [os.path.basename(p) for jaw, p in scans if not jaw]
+        if unknown:
+            self.status_line.setText("Scan " + ", ".join(unknown) + ": the jaw is found automatically when aligning.")
 
     def show_stages(self, done: dict):
         n = 0
@@ -548,9 +636,11 @@ class GuidePanel(qt.QWidget):
         lay.addLayout(form)
         lay.addWidget(rule())
         lay.addWidget(label("EXPORT", "caption"))
+        lay.addWidget(label("Always included: the plan (JSON) and each implant as STL, with your changes.", "hint"))
         self.outputs = {}
-        for key, text in (("guide", "Guide STL, ready to print"), ("report", "Surgical report, PDF"),
-                          ("plan", "Plan file with fingerprints, JSON")):
+        for key, text in (("guide", "Surgical guide STL, ready to print"), ("report", "One-page report, PDF and HTML"),
+                          ("models", "Jaw, teeth and canal models and the aligned scans, STL"),
+                          ("zip", "Also make a .zip to send to the lab")):
             cb = qt.QCheckBox(text)
             cb.setChecked(True)
             lay.addWidget(cb)
@@ -563,7 +653,8 @@ class GuidePanel(qt.QWidget):
         self.summary = label("", "hint")
         self.summary.setWordWrap(True)
         lay.addWidget(self.summary)
-        self.export_btn = button("Export guide", "primary")
+        self.export_btn = button("Export", "primary")
+        self.export_btn.setToolTip("Write the plan, report, implant and guide files to a folder you choose")
         self.export_btn.setEnabled(False)
         self.export_btn.clicked.connect(lambda: shell.export_guide())
         lay.addWidget(self.export_btn)
@@ -585,8 +676,11 @@ class GuidePanel(qt.QWidget):
 class DentalWorkspace(qt.QFrame):
     """The whole workspace panel. Put it in the Slicer module panel."""
 
-    def __init__(self, parent=None, cases=None, hooks=HOOKS, on_exit=None):
+    def __init__(self, parent=None, cases=None, hooks=HOOKS, on_exit=None, library=None):
+        """cases: a fixed in-memory list (demo screenshots); otherwise the saved case library
+        is used (library=None: the default folder; or pass a CaseLibrary)."""
         super().__init__(parent)
+        self.library = None if cases is not None else (library or CaseLibrary())
         self.on_exit = on_exit
         self.setObjectName("DentalWorkspace")
         self.setStyleSheet(T.stylesheet())
@@ -594,7 +688,7 @@ class DentalWorkspace(qt.QFrame):
         self.last_verdict = {}
         self.hooks = hooks
         self.margins = T.load_margins()
-        self.cases = list(cases or [])
+        self.cases = list(cases) if cases is not None else self.library.list_cases()
         self.case: Optional[CaseSummary] = None
         self.plan = []
         self.history = []
@@ -668,6 +762,11 @@ class DentalWorkspace(qt.QFrame):
         if step in ("adjust",) and self.selected_fdi is None and self.plan:
             self.selected_fdi = self.plan[0].site_fdi
         self.step = step
+        if step == "cases":
+            self.reload_cases()
+        elif self.case is not None and (step == "import" or self.plan) and self.case.stage != step:
+            self.case.stage = step
+            self.save_case()
         self.stack.setCurrentWidget(self.panels[step])
         order = list(STEPS)
         for s, b in self.step_buttons.items():
@@ -687,8 +786,8 @@ class DentalWorkspace(qt.QFrame):
                     findings[key] = (status, text)
             p.show_case(self.case, findings)
         if self.step in ("review", "adjust", "guide"):
-            if not self.plan and self.hooks.has("plan"):
-                self.plan = list(self.hooks.call("plan", self.case))
+            if not self.plan:
+                self.plan = self._plan_as_left()
             if not self.plan:
                 return
         if self.step == "review" and isinstance(p, ReviewPanel):
@@ -701,23 +800,224 @@ class DentalWorkspace(qt.QFrame):
             p.show_plan(self.plan, self.margins)
 
     # case -------------------------------------------------------------------
-    def open_case(self, case: CaseSummary):
-        self.case = case
-        self.plan = []
-        self.history = []
-        self.selected_fdi = None
+    def reload_cases(self):
+        if self.library is not None:
+            self.cases = self.library.list_cases()
+        p = self.panels.get("cases") if hasattr(self, "panels") else None
+        if isinstance(p, CasesPanel):
+            p.refresh()
+
+    def save_case(self):
+        """Write the open case to the library: inputs, sites, stage and the manual changes."""
+        if self.library is None or self.case is None:
+            return
+        if self.plan and self._has_result():
+            from ..placement import implant_to_dict
+
+            auto = {i.site_fdi: implant_to_dict(i) for i in self.hooks.call("plan", self.case)}
+            self.case.adjusted = {str(i.site_fdi): implant_to_dict(i) for i in self.plan
+                                  if implant_to_dict(i) != auto.get(i.site_fdi)}
+            live = [i for i in self.plan if i.status != "not-possible"]
+            self.case.sites = tuple(i.site_fdi for i in live)
+            statuses = [plan_status(i, self.margins) for i in live if i.clearances_mm]
+            self.case.status = T.worst(statuses) if statuses else "unmeasured"
+        try:
+            self.library.save(self.case)
+        except OSError as exc:
+            from ..friendly import explain
+
+            qt.QMessageBox.warning(self, "Save", explain(exc, "saving the case"))
+
+    def _has_result(self):
+        return self.hooks.has("has_result") and bool(self.hooks.call("has_result", self.case))
+
+    def _plan_as_left(self):
+        """The plan with the dentist's manual changes (or the automatic one)."""
+        if self.hooks.has("current_plan"):
+            return list(self.hooks.call("current_plan", self.case))
+        if self.hooks.has("plan"):
+            return list(self.hooks.call("plan", self.case))
+        return []
+
+    def _show_case_header(self):
+        case = self.case
         self.case_title.setText(f"{case.case_id}  ·  {case.patient}" if case.patient else case.case_id)
         self.case_meta.setText("  ·  ".join(x for x in (case.scan, case.scan_date) if x))
         self.case_mark.setStatus(case.status, T.STATUS_WORD[case.status] if case.sites else "")
         self.case_mark.setVisible(bool(case.sites))
-        self.hooks.emit("case-opened", case)
-        self.go(case.stage if case.stage in STEPS else "import")
 
-    def new_case(self):
+    def open_case(self, case: CaseSummary, notes=None):
+        """Open a case where it was left. A saved plan is loaded again (the segmentation is
+        reused, so this takes seconds) and the dentist's manual changes are put back."""
+        if self.library is not None and case.folder:
+            try:
+                case = self.library.load(case.case_id)  # always the saved state
+            except (OSError, ValueError) as exc:
+                from ..friendly import explain
+
+                qt.QMessageBox.warning(self, "Open case", explain(exc, "opening the case"))
+                return
+        self.case = case
+        self.plan = []
+        self.history = []
+        self.selected_fdi = None
+        self._show_case_header()
+        self.hooks.emit("case-opened", case)
+        stage = case.stage if case.stage in STEPS else "import"
+        saved_run = os.path.exists(os.path.join(case.inputs.get("output", ""), "run_report.json")) \
+            if case.inputs.get("output") else False
+        if (stage in ("review", "adjust", "guide") and saved_run and self.hooks.has("run_case")
+                and not self._has_result()):
+            self.go("import")
+            p = self.panels["import"]
+            if isinstance(p, ImportPanel):
+                p.status_line.setText("Opening the saved plan (the segmentation is reused)...")
+            self.run_automatic(then=stage)
+            return
+        self.go(stage)
+        if notes:
+            p = self.panels["import"]
+            if isinstance(p, ImportPanel) and self.step == "import":
+                p.status_line.setText(" ".join(notes))
+
+    def new_case(self, paths=None):
+        """A new case; with paths, the dropped/chosen files are copied into it."""
+        if self.library is not None:
+            case = self.library.create()
+            notes = self._import(case, paths) if paths else []
+            self.reload_cases()
+            self.open_case(case, notes)
+            return case
         n = len(self.cases) + 1
         case = CaseSummary(case_id=f"IP-{n:04d}")
         self.cases.append(case)
         self.open_case(case)
+        if paths:
+            self.choose_case_folder(paths[0])
+        return case
+
+    def _import(self, case, paths, role=""):
+        qt.QApplication.setOverrideCursor(qt.Qt.BusyCursor)
+        try:
+            return self.library.import_paths(case, list(paths), role)
+        except OSError as exc:
+            from ..friendly import explain
+
+            return [explain(exc, "copying the files into the case")]
+        finally:
+            qt.QApplication.restoreOverrideCursor()
+
+    def new_case_from_dialog(self, folders=True):
+        paths = self._ask_paths(folders)
+        if paths:
+            self.new_case(paths)
+
+    def _ask_paths(self, folders, title=None):
+        if folders:
+            path = qt.QFileDialog.getExistingDirectory(self, title or "Choose the case folder (CBCT, scans, X-ray)")
+            return [path] if path else []
+        got = qt.QFileDialog.getOpenFileNames(
+            self, title or "Choose files", "",
+            "Case files (*.zip *.stl *.dcm *.png *.jpg *.jpeg *.tif *.tiff *.nii *.nii.gz *.nrrd *.gipl *.gipl.gz *.mha);;"
+            "All files (*)")
+        return list(got[0] if isinstance(got, (tuple, list)) and got and isinstance(got[0], (list, tuple)) else got or [])
+
+    def add_files(self):
+        paths = self._ask_paths(False, "Add files to the case")
+        if paths:
+            self.import_into_case(paths)
+
+    def import_into_case(self, paths, role=""):
+        """Add files to the open case (or start a new case when none is open)."""
+        if self.case is None or self.library is None:
+            if self.library is not None:
+                self.new_case(paths)
+            elif paths:
+                self.choose_case_folder(paths[0] if os.path.isdir(paths[0]) else os.path.dirname(paths[0]))
+            return
+        cbct_before = self.case.inputs.get("cbct")
+        notes = self._import(self.case, paths, role)
+        if self.case.inputs.get("cbct") != cbct_before:
+            self.plan, self.history, self.selected_fdi = [], [], None
+        self._show_case_header()
+        self.go("import")
+        p = self.panels["import"]
+        if isinstance(p, ImportPanel):
+            p.status_line.setText(" ".join(notes))
+
+    def remove_input(self, key):
+        if self.case is None:
+            return
+        if self.library is not None:
+            if key in ("upper", "lower"):
+                from ..casefiles import guess_jaw
+
+                for s in [x for x in self.case.inputs.get("scans", []) if guess_jaw(x) == key]:
+                    self.case.inputs["scans"].remove(s)
+                    if os.path.isfile(s):
+                        os.remove(s)
+            self.library.remove_input(self.case, key)
+        else:
+            self.case.inputs.pop(key, None)
+        self._refresh_step()
+
+    def rename_case(self, case):
+        got = qt.QInputDialog.getText(self, "Patient", "Initials or practice reference for " + case.case_id + ":",
+                                      qt.QLineEdit.Normal, case.patient)
+        text, ok = got if isinstance(got, tuple) else (got, True)
+        if not ok:
+            return
+        if self.library is not None:
+            fresh = self.library.load(case.case_id)
+            self.library.rename(fresh, text)
+            if self.case is not None and self.case.case_id == case.case_id:
+                self.case.patient = fresh.patient
+                self._show_case_header()
+        else:
+            case.patient = text.strip()
+        self.reload_cases()
+
+    def show_files(self, case):
+        folder = case.folder or os.path.dirname(case.inputs.get("output", "") or "")
+        if folder:
+            qt.QDesktopServices.openUrl(qt.QUrl.fromLocalFile(folder))
+
+    def delete_case(self, case):
+        if self.library is None:
+            return
+        name = f"{case.case_id}" + (f" ({case.patient})" if case.patient else "")
+        answer = qt.QMessageBox.question(
+            self, "Delete case",
+            f"Delete case {name} and all its files from this computer?\n\nThe CBCT, scans, plan and guide in "
+            "the case folder are removed. This cannot be undone. Exported copies are not touched.",
+            qt.QMessageBox.Yes | qt.QMessageBox.No, qt.QMessageBox.No)
+        if answer != qt.QMessageBox.Yes:
+            return
+        try:
+            self.library.delete(case)
+        except (OSError, ValueError) as exc:
+            from ..friendly import explain
+
+            qt.QMessageBox.warning(self, "Delete case", explain(exc, "deleting the case"))
+        if self.case is not None and self.case.case_id == case.case_id:
+            self.case, self.plan = None, []
+            self.case_title.setText("No case open")
+            self.case_meta.setText("Open a case or start a new one")
+            self.case_mark.setVisible(False)
+        self.reload_cases()
+        self.go("cases")
+
+    def change_library(self):
+        if self.library is None:
+            return
+        path = qt.QFileDialog.getExistingDirectory(self, "Folder for the case library", str(self.library.root))
+        if not path:
+            return
+        save_setting("cases_folder", path)
+        self.library = CaseLibrary(path)
+        self.reload_cases()
+        qt.QMessageBox.information(self, "Case library", f"Cases are now saved in {path}. Cases in the old folder "
+                                   "stay there; move their folders here to see them in the list.")
 
     def choose_input(self, key):
         if self.case is None:
@@ -729,8 +1029,11 @@ class DentalWorkspace(qt.QFrame):
             path = qt.QFileDialog.getOpenFileName(self, "Choose file", "", filt)
             path = path[0] if isinstance(path, (tuple, list)) else path
         if path:
-            self.case.inputs[key] = path
-            self._refresh_step()
+            if self.library is not None:
+                self.import_into_case([path], key)
+            else:
+                self.case.inputs[key] = path
+                self._refresh_step()
 
     def choose_case_folder(self, path=None):
         """One folder in: CBCT, scans and X-ray are found inside it (casefiles.discover)."""
@@ -739,6 +1042,9 @@ class DentalWorkspace(qt.QFrame):
         if not path:
             path = qt.QFileDialog.getExistingDirectory(self, "Choose the case folder (CBCT, scans, X-ray)")
         if not path:
+            return
+        if self.library is not None:
+            self.import_into_case([path])
             return
         from ..casefiles import discover, guess_jaw
 
@@ -761,8 +1067,6 @@ class DentalWorkspace(qt.QFrame):
                 others.append(s)
         if others:
             self.case.inputs["scans"] = others
-        import os
-
         if found.cbct and not self.case.patient:
             self.case.patient = os.path.basename(os.path.normpath(path))
             self.case_title.setText(f"{self.case.case_id}  ·  {self.case.patient}")
@@ -780,6 +1084,7 @@ class DentalWorkspace(qt.QFrame):
         if self.case is None:
             return
         self.case.inputs["cbct_guide"] = bool(on)
+        self.save_case()
 
     def set_sites(self, text):
         if self.case is None:
@@ -795,6 +1100,7 @@ class DentalWorkspace(qt.QFrame):
             except ValueError as exc:
                 bad.append(str(exc))
         self.case.inputs["sites"] = good
+        self.save_case()
         if bad:
             qt.QMessageBox.warning(self, "Sites", "\n".join(bad))
 
@@ -834,6 +1140,7 @@ class DentalWorkspace(qt.QFrame):
         if "fdis" not in result:
             return None
         self.case.inputs["selected_sites"] = result["fdis"]
+        self.save_case()
         if run:
             self.run_automatic()
         return result["fdis"]
@@ -858,20 +1165,41 @@ class DentalWorkspace(qt.QFrame):
         self.set_sites(" ".join(sorted(sites)))
         self._refresh_step()
 
+    def _drop_hover(self, on):
+        p = self.panels.get("cases")
+        if isinstance(p, CasesPanel):
+            p.drop.setProperty("hover", "true" if on else "false")
+            restyle(p.drop)
+
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
+            self._drop_hover(True)
+
+    def dragLeaveEvent(self, event):
+        self._drop_hover(False)
 
     def dropEvent(self, event):
-        urls = event.mimeData().urls()
-        if urls:
-            import os
+        """Drop anything: on the case list it starts a new case, on a case it adds to it."""
+        self._drop_hover(False)
+        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+        if paths:
+            event.acceptProposedAction()
+            self.import_dropped(paths)
 
-            path = urls[0].toLocalFile()
-            self.choose_case_folder(path if os.path.isdir(path) else os.path.dirname(path))
+    def import_dropped(self, paths):
+        if self.library is None:
+            p = paths[0]
+            self.choose_case_folder(p if os.path.isdir(p) else os.path.dirname(p))
+        elif self.case is None or self.step == "cases":
+            self.new_case(paths)
+        else:
+            self.import_into_case(paths)
 
-    def run_automatic(self):
-        """The whole case in one go through the 'run_case' provider, with live progress."""
+    def run_automatic(self, then=None):
+        """The whole case in one go through the 'run_case' provider, with live progress.
+
+        then: the step to show afterwards (reopening a case goes back where it was left)."""
         if self.case is None:
             return
         if getattr(self, "_running", False):
@@ -925,10 +1253,13 @@ class DentalWorkspace(qt.QFrame):
         qt.QApplication.restoreOverrideCursor()
         self.last_verdict = verdict
         if has_panel:
-            panel.status_line.setText(verdict.get("headline", ""))
-        self.plan = list(self.hooks.call("plan", self.case)) if self.hooks.has("plan") else []
+            kept = verdict.get("kept_adjustments") or []
+            panel.status_line.setText(verdict.get("headline", "") + (
+                " Your manual changes were kept at site " + ", ".join(map(str, kept)) + "." if kept else ""))
+        self.plan = self._plan_as_left()
         self.history = []
         self.selected_fdi = None
+        self.save_case()
         self.case_mark.setStatus(self.case.status, T.STATUS_WORD.get(self.case.status, "") if self.case.sites else "")
         self.case_mark.setVisible(bool(self.case.sites))
         self.case_meta.setText("  ·  ".join(x for x in (self.case.scan, self.case.scan_date) if x))
@@ -943,7 +1274,7 @@ class DentalWorkspace(qt.QFrame):
             if open_btn is not None and box.clickedButton() == open_btn:
                 qt.QDesktopServices.openUrl(qt.QUrl.fromLocalFile(verdict["report"]))
             return
-        self.go("review")
+        self.go(then if then in ("review", "adjust", "guide") else "review")
 
     # sites ------------------------------------------------------------------
     def _implant(self, fdi):
@@ -976,6 +1307,7 @@ class DentalWorkspace(qt.QFrame):
         self.history.append(before)
         self.plan = [after if i.site_fdi == after.site_fdi else i for i in self.plan]
         self.hooks.emit("plan-changed", self.plan)
+        self.save_case()
         self._refresh_step()
 
     def undo(self):
@@ -983,6 +1315,7 @@ class DentalWorkspace(qt.QFrame):
             prev = self.history.pop()
             self.plan = [prev if i.site_fdi == prev.site_fdi else i for i in self.plan]
             self.hooks.emit("plan-changed", self.plan)
+            self.save_case()
             self._refresh_step()
 
     def reset_site(self):
@@ -991,12 +1324,57 @@ class DentalWorkspace(qt.QFrame):
             if self.selected_fdi in auto:
                 self.history.append(self._implant(self.selected_fdi))
                 self.plan = [auto[i.site_fdi] if i.site_fdi == self.selected_fdi else i for i in self.plan]
+                self.hooks.emit("plan-changed", self.plan)
+                self.save_case()
                 self._refresh_step()
 
     def accept_plan(self):
         self.go("guide")
 
     def export_guide(self):
+        """Export the case as shown (manual changes included) to a folder the dentist picks."""
+        if not self.hooks.has("export_case"):
+            return self._export_guide_only()
+        p = self.panels["guide"]
+        opts = {k: cb.isChecked() for k, cb in p.outputs.items()} if isinstance(p, GuidePanel) else {}
+        start = load_settings().get("last_export_folder") or os.path.join(os.path.expanduser("~"), "Desktop")
+        out = qt.QFileDialog.getExistingDirectory(self, "Export to folder", start if os.path.isdir(start) else "")
+        if not out:
+            return
+        qt.QApplication.setOverrideCursor(qt.Qt.BusyCursor)
+        try:
+            result = self.hooks.call("export_case", self.case, self.plan, out, guide=opts.get("guide", True),
+                                     report=opts.get("report", True), models=opts.get("models", True),
+                                     make_zip=opts.get("zip", True))
+        except Exception as exc:
+            from ..friendly import explain
+
+            qt.QApplication.restoreOverrideCursor()
+            qt.QMessageBox.warning(self, "Export", explain(exc))
+            return
+        qt.QApplication.restoreOverrideCursor()
+        try:
+            save_setting("last_export_folder", out)
+        except OSError:
+            pass
+        self.last_export = result
+        self.hooks.emit("guide-exported", result.get("files", []))
+        if self.case is not None and self.case.stage != "guide":
+            self.case.stage = "guide"
+        self.save_case()
+        box = qt.QMessageBox(self)
+        box.setWindowTitle("Export")
+        box.setIcon(qt.QMessageBox.Information if result.get("ok") else qt.QMessageBox.Warning)
+        where = result["folder"] + (f"\nand {os.path.basename(result['zip'])} beside it" if result.get("zip") else "")
+        box.setText(((result.get("message") or "") + f"\n\nSaved to {where}.").strip())
+        open_btn = box.addButton("Open folder", qt.QMessageBox.ActionRole)
+        box.addButton(qt.QMessageBox.Ok)
+        box.exec() if hasattr(box, "exec") else box.exec_()
+        if box.clickedButton() == open_btn:
+            qt.QDesktopServices.openUrl(qt.QUrl.fromLocalFile(result["folder"]))
+        return result
+
+    def _export_guide_only(self):
         if not self.hooks.has("guide_export"):
             qt.QMessageBox.information(self, "Guide", "The surgical guide module is not installed yet.")
             return

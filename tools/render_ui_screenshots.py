@@ -162,7 +162,18 @@ def main():
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
     app.setFont(QtGui.QFont("Inter", 10))
     hooks = demo_hooks()
-    ws = DentalWorkspace(cases=CASES, hooks=hooks)
+    # The demo cases are saved in a throw-away case library, so the case list is the real
+    # library view; the folder shown is the default location on Windows.
+    import tempfile
+
+    from ImplantPlannerLib.caselib import CaseLibrary
+
+    lib = CaseLibrary(Path(tempfile.mkdtemp()) / "cases")
+    for c in reversed(CASES):
+        lib.save(c)
+    ws = DentalWorkspace(hooks=hooks, library=lib)
+    ws.panels["cases"].where.setText(r"Saved on this computer only, in C:\Users\Dr\.implant-planner\cases. "
+                                     "Nothing is uploaded.")
     win = window(args.views, ws)
     win.show()
 

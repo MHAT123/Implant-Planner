@@ -96,10 +96,11 @@ class WorkspaceBackend:
         self.runs[case.case_id] = res
         self.current[case.case_id] = list(res.plans)
         self._fields = {k: v for k, v in self._fields.items() if k[0] != case.case_id}
+        kept = self.apply_saved_adjustments(case, log)
         out = Path(inputs.output_folder)
         report = json.loads((out / "run_report.json").read_text(encoding="utf-8"))
         verdict = report_verdict(report)
-        verdict.update(report=str(out / "REPORT.html"), output=str(out), ok=res.ok)
+        verdict.update(report=str(out / "REPORT.html"), output=str(out), ok=res.ok, kept_adjustments=kept)
         self.verdicts[case.case_id] = verdict
 
         # case summary for the header and the case list
@@ -129,6 +130,57 @@ class WorkspaceBackend:
             except Exception as exc:  # display only; the run itself is complete
                 log(f"(Could not show the result in the 3D views: {exc})")
         return verdict
+
+    def apply_saved_adjustments(self, case, log: Callable[[str], None] = lambda _t: None) -> list[int]:
+        """Put the dentist's saved manual changes (case.adjusted) back on the fresh automatic plan.
+
+        Each adjusted implant keeps its saved position and size and is measured again on this
+        run's segmentation with the same rules, so its clearances are always current. A site
+        that is no longer planned (other sites chosen) drops its change, and says so."""
+        from ..adjust import adjust_implant, implant_from_dict
+        from .. import placement as P
+        from .hooks import Adjustment
+
+        saved = dict(getattr(case, "adjusted", {}) or {})
+        res = self.runs.get(case.case_id)
+        if not saved or res is None:
+            return []
+        plan = list(self.current.get(case.case_id) or res.plans)
+        by_fdi = {p.site_fdi: p for p in plan}
+        sites = {s.fdi: s for s in res.sites}
+        kept, dropped = [], []
+        for key in sorted(saved, key=int):
+            fdi = int(key)
+            if fdi not in by_fdi or fdi not in sites or by_fdi[fdi].status == "not-possible":
+                dropped.append(fdi)
+                continue
+            by_fdi[fdi] = implant_from_dict(saved[key])
+            kept.append(fdi)
+        # Measure each kept implant against the final positions of all the others.
+        for fdi in kept:
+            others = [p for f, p in sorted(by_fdi.items()) if f != fdi and p.status != "not-possible"]
+            fkey = (case.case_id, fdi)
+            if fkey not in self._fields:
+                self._fields[fkey] = P.build_fields(res.labels, res.geometry, sites[fdi])
+            by_fdi[fdi] = adjust_implant(by_fdi[fdi], sites[fdi], Adjustment(), res.labels, res.geometry, others,
+                                         fields=self._fields[fkey])
+        self.current[case.case_id] = [by_fdi[p.site_fdi] for p in plan]
+        for fdi in dropped:
+            case.adjusted.pop(str(fdi), None)
+            log(f"Your manual change at site {fdi} was not kept: that site is not in the plan any more.")
+        if kept:
+            log("Your manual changes were kept at site " + ", ".join(map(str, kept))
+                + ". Use Reset to automatic to drop one.")
+        return kept
+
+    def has_result(self, case) -> bool:
+        return getattr(case, "case_id", None) in self.runs
+
+    def current_plan(self, case):
+        """The plan as the dentist left it: automatic, with manual changes."""
+        if case.case_id not in self.runs:
+            return []
+        return list(self.current.get(case.case_id) or self.runs[case.case_id].plans)
 
     def _result(self, case):
         res = self.runs.get(getattr(case, "case_id", None))
@@ -276,6 +328,116 @@ class WorkspaceBackend:
         pdf = _html_to_pdf(html_path)
         return str(pdf or html_path)
 
+    def export_case(self, case, plan, dest, guide: bool = True, report: bool = True, models: bool = True,
+                    make_zip: bool = True) -> dict:
+        """Everything for the case as it is now (manual changes included) in one folder, plus a .zip.
+
+        <dest>/<IP-0007 J.D.>/
+            REPORT.html (+ .pdf)    one-page summary of the plan as shown
+            plan/                   plan_<jaw>.json, implant_<fdi>.stl, safety_report.txt
+            guide/<jaw>/            surgical_guide.stl (ready to print), guide_report.txt
+            models/, scans/         jaw, teeth and canal STL; intraoral scans aligned to the CBCT
+            MANIFEST.txt            every file with its SHA-256
+        All STL files are in the CBCT's DICOM patient coordinates (LPS mm), so they line up in
+        any other software. Same plan, same files (the .zip too)."""
+        import shutil
+
+        from .. import guide as G
+        from .. import placement as P
+        from ..caselib import deterministic_zip, export_name
+        from ..friendly import PlannerError
+        from ..headless import sha256_file
+        from ..headless_stages import _plan_within_scan, jaw_of
+        from ..implant_library import implant_mesh, place_mesh, write_stl
+        from . import theme as T
+
+        res = self._result(case)
+        live = [p for p in plan if p.status != "not-possible"]
+        if not live:
+            raise PlannerError("There is no planned implant to export.")
+        out = Path(dest) / export_name(case)
+        if out.exists():
+            if not (out / "MANIFEST.txt").exists():
+                raise PlannerError(f"{out} already exists and was not made by the planner; choose another folder.")
+            shutil.rmtree(out)
+        out.mkdir(parents=True)
+        lines, ok = [], True
+
+        plan_dir = out / "plan"
+        plan_dir.mkdir()
+        jaws = sorted({jaw_of(p.site_fdi) for p in live})
+        for jaw in jaws:
+            P.save_plan(plan_dir / f"plan_{jaw}.json", [p for p in plan if jaw_of(p.site_fdi) == jaw], jaw)
+        for p in live:
+            v, f = implant_mesh(p.spec)
+            write_stl(plan_dir / f"implant_{p.site_fdi}.stl", place_mesh(v, p.platform_lps, p.apex_lps), f,
+                      f"implant {p.site_fdi}")
+        (plan_dir / "safety_report.txt").write_text(P.safety_report(plan) + "\n", encoding="utf-8")
+
+        if guide:
+            from .. import cbct_guide as CG
+            from ..headless_stages import cbct_guide_surface
+
+            margins = T.load_margins()
+            worst = T.worst([T.worst(c.status for c in T.clearances_for(p.clearances_mm, margins) if c.value_mm is not None)
+                             for p in live if p.clearances_mm] or ["unmeasured"])
+            if worst == "violation":
+                lines.append("No guide: a site is below a minimum clearance. Adjust it first.")
+                ok = False
+            cbct_ok = bool(case.inputs.get("cbct_guide", False))
+            for jaw in jaws if worst != "violation" else []:
+                cbct_only = jaw not in res.aligned_scans
+                if cbct_only and not cbct_ok:
+                    lines.append(f"No {jaw} guide: add the {jaw} intraoral scan (STL) and run again, "
+                                 "or tick 'CBCT-only guide' (lower precision).")
+                    ok = False
+                    continue
+                gdir = out / "guide" / jaw
+                jaw_plan = [p for p in plan if jaw_of(p.site_fdi) == jaw]
+                scan, settings = res.aligned_scans.get(jaw), None
+                if cbct_only:
+                    scan, settings = cbct_guide_surface(res.labels, res.geometry, jaw, jaw_plan, gdir)
+                guide_plan, outside = _plan_within_scan(G, scan, plan_dir / f"plan_{jaw}.json", gdir)
+                for fdi, why in outside:
+                    lines.append(f"Site {fdi} is outside the {jaw} scan ({why}): no sleeve for it.")
+                    ok = False
+                if guide_plan is None:
+                    lines.append(f"No {jaw} guide: the scan does not reach any planned implant.")
+                    continue
+                rep = G.run(scan, guide_plan, gdir, settings)
+                if cbct_only:
+                    rep = CG.mark_report(gdir, rep, res.geometry)
+                ok &= bool(rep["ok_to_print"])
+                kind = " (CBCT-only, LOWER PRECISION: check the fit)" if cbct_only else ""
+                lines.append(f"{jaw.capitalize()} guide{kind}: "
+                             + ("OK to print." if rep["ok_to_print"] else "DO NOT PRINT, see guide_report.txt."))
+
+        if report:
+            self.report_export(case, plan, out)
+        if models:
+            run_out = Path(self.verdicts[case.case_id]["output"])
+            if (run_out / "models").is_dir():
+                shutil.copytree(run_out / "models", out / "models")
+            for jaw, path in sorted(res.aligned_scans.items()):
+                (out / "scans").mkdir(exist_ok=True)
+                shutil.copy2(path, out / "scans" / f"{jaw}_scan_aligned_LPS.stl")
+
+        files = sorted((p for p in out.rglob("*") if p.is_file()), key=lambda p: p.relative_to(out).as_posix())
+        manifest = [f"Implant Planner export: {case.case_id}" + (f"  ({case.patient})" if case.patient else ""),
+                    "Not a medical device: every result must be reviewed by the clinician.",
+                    "All STL files are in the CBCT's DICOM patient coordinates (LPS, mm).",
+                    "Sites: " + ", ".join(f"{p.site_fdi} {p.spec.system} {p.spec.diameter_mm:g} x {p.spec.length_mm:g} mm"
+                                          + (" (adjusted)" if any(f.code == "MANUAL" for f in p.findings) else "")
+                                          for p in live),
+                    *lines, "", "SHA-256  file"]
+        manifest += [f"{sha256_file(p)}  {p.relative_to(out).as_posix()}" for p in files]
+        (out / "MANIFEST.txt").write_text("\n".join(manifest) + "\n", encoding="utf-8")
+        result = {"folder": str(out), "files": [str(p) for p in files] + [str(out / "MANIFEST.txt")],
+                  "ok": ok, "message": " ".join(lines)}
+        if make_zip:
+            result["zip"] = str(deterministic_zip(out, out.parent / f"{out.name}.zip"))
+        return result
+
     def focus_site(self, case, fdi):
         if not _in_slicer():
             return
@@ -318,6 +480,9 @@ def install(hooks: Hooks = HOOKS, backend: WorkspaceBackend | None = None) -> Wo
         "guide_export": backend.guide_export,
         "report_export": backend.report_export,
         "focus_site": backend.focus_site,
+        "has_result": backend.has_result,
+        "current_plan": backend.current_plan,
+        "export_case": backend.export_case,
     }
     for name, fn in table.items():
         if not hooks.has(name):
