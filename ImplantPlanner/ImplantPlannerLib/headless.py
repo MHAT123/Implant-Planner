@@ -64,6 +64,7 @@ class HeadlessInputs:
     auto_sites: bool = True  # use automatic site detection when that module is installed
     selected_sites: list[int] | None = None  # dentist's confirmed detected sites; None = automatic choice
     design_guide: bool = True  # design a guide for every jaw with implants and an aligned scan
+    cbct_guide: bool = False  # no scan for a jaw: guide on the CBCT tooth surface (LOWER PRECISION)
     cache_dir: str = ""  # segmentation cache; "" = no cache (the CLI passes ~/.implant-planner/cache)
 
 

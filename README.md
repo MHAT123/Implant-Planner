@@ -32,6 +32,13 @@ python tools/run_pipeline.py "D:\Scans\Patient 12"
   Confirm; the plan is made again in seconds) or use `--only-sites 36,46`. A site can also be typed as
   `--site FDI:x,y,z` (DICOM mm, any point over the gap) or with **Add at crosshair**; it replaces a
   detected site with the same number.
+- **CBCT only (no intraoral scan)**: the plan and report are made as usual, and the report's top line
+  says **NO LOWER GUIDE** (or upper) so a missing guide is never silent. Tick **CBCT-only guide when a
+  jaw has no scan** in the workspace, or pass `--cbct-guide`, to build the guide on the CBCT tooth
+  surface instead. It is **lower precision**: the fit depends on the voxel size and metal artefacts,
+  and the gum over the gap is assumed (bone + 4 mm), not seen. The STL is named
+  `surgical_guide_CBCT-only_LOWER-PRECISION.stl`, and the guide report and REPORT.html carry a
+  LOWER PRECISION banner. Check its fit on a printed model or in the mouth before surgery.
 - **Progress and stopping**: each step is shown as it runs; Stop ends the run cleanly and the report
   says what was finished. Problems are explained in plain words; technical detail goes to
   `run_debug.log`.

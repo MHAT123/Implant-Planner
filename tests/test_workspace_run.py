@@ -158,3 +158,41 @@ def test_workspace_scan_to_guide_on_real_cbct(qtmod, no_dialogs, tmp_path, monke
     assert (out / "lower" / "surgical_guide.stl").exists() and (out / "plan_lower.json").exists()
     assert (out / "REPORT.html").exists() or (out / "REPORT.pdf").exists()
     assert any(kind == "info" and "OK to print" in t for kind, t in no_dialogs), no_dialogs
+
+
+@pytest.mark.skipif(REAL_CBCT is None, reason="needs the PreDentalSurgery CBCT (tools/fetch_datasets.py)")
+def test_workspace_cbct_only_guide_switch(qtmod, no_dialogs, tmp_path, monkeypatch):
+    """CBCT-only case in the workspace: the verdict says there is no guide; ticking
+    'CBCT-only guide' exports a guide marked LOWER PRECISION."""
+    import make_demo_case
+    from ImplantPlannerLib import cbct_guide as CG
+    from ImplantPlannerLib.ui.shell import ImportPanel
+
+    qt, app = qtmod
+    case = tmp_path / "Patient 4"
+    make_demo_case.main(REAL_CBCT, ROOT / "tests" / "data" / "PreDentalSurgery_labels.nii.gz", case)
+    for name in ("lower_scan.stl", "truth.json"):
+        (case / name).unlink()
+    ws, backend = _workspace(qtmod, tmp_path)
+    ws.choose_case_folder(str(case))
+    ws.run_automatic()
+    app.processEvents()
+    assert [i.site_fdi for i in ws.plan] == [36, 46]
+    assert "NO LOWER GUIDE" in ws.last_verdict["headline"]
+
+    out = tmp_path / "export"
+    monkeypatch.setattr(qt.QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(out)))
+    ws.go("guide")
+    ws.export_guide()
+    assert not (out / "lower").exists()
+    assert any("CBCT-only guide" in t for _, t in no_dialogs), no_dialogs
+
+    panel = ws.panels["import"]
+    assert isinstance(panel, ImportPanel)
+    panel.cbct_guide.setChecked(True)
+    assert ws.case.inputs["cbct_guide"] is True
+    no_dialogs.clear()
+    ws.export_guide()
+    assert (out / "lower" / CG.STL_NAME).exists()
+    assert (out / "lower" / "guide_report.txt").read_text().startswith(CG.BANNER)
+    assert any(kind == "info" and "LOWER PRECISION" in t and "OK to print" in t for kind, t in no_dialogs), no_dialogs

@@ -80,7 +80,7 @@ class WorkspaceBackend:
             cbct=inp["cbct"], output_folder=output, labels=inp.get("labels", ""), nnunet_model=model,
             device=inp.get("device", "auto"), upper_stl=inp.get("upper", ""), lower_stl=inp.get("lower", ""),
             scans=scans, xray=inp.get("xray", ""), sites=list(inp.get("sites", [])), cache_dir=cache,
-            selected_sites=inp.get("selected_sites"),
+            selected_sites=inp.get("selected_sites"), cbct_guide=bool(inp.get("cbct_guide", False)),
         )
 
     # ------------------------------------------------------------- the run
@@ -211,7 +211,8 @@ class WorkspaceBackend:
         from .. import guide as G
         from .. import placement as P
         from ..friendly import PlannerError
-        from ..headless_stages import _plan_within_scan, jaw_of
+        from .. import cbct_guide as CG
+        from ..headless_stages import _plan_within_scan, cbct_guide_surface, jaw_of
 
         res = self._result(case)
         out = Path(out_dir)
@@ -220,27 +221,39 @@ class WorkspaceBackend:
         jaws = sorted({jaw_of(p.site_fdi) for p in plan if p.status != "not-possible"})
         if not jaws:
             raise PlannerError("There is no implant to guide.")
+        cbct_ok = bool(case.inputs.get("cbct_guide", False))
         for jaw in jaws:
-            if jaw not in res.aligned_scans:
-                lines.append(f"No {jaw} guide: add the {jaw} intraoral scan (STL) and run again.")
+            cbct_only = jaw not in res.aligned_scans
+            if cbct_only and not cbct_ok:
+                lines.append(f"No {jaw} guide: add the {jaw} intraoral scan (STL) and run again, "
+                             "or tick 'CBCT-only guide' (lower precision).")
                 all_ok = False
                 continue
+            jaw_plan = [p for p in plan if jaw_of(p.site_fdi) == jaw]
             plan_path = out / f"plan_{jaw}.json"
-            P.save_plan(plan_path, [p for p in plan if jaw_of(p.site_fdi) == jaw], jaw)
+            P.save_plan(plan_path, jaw_plan, jaw)
             files.append(str(plan_path))
+            scan, settings = res.aligned_scans.get(jaw), None
+            if cbct_only:
+                scan, settings = cbct_guide_surface(res.labels, res.geometry, jaw, jaw_plan, out / jaw)
             # Same rule as the automatic run: a partial scan gets sleeves only where it reaches.
-            guide_plan, outside = _plan_within_scan(G, res.aligned_scans[jaw], plan_path, out / jaw)
+            guide_plan, outside = _plan_within_scan(G, scan, plan_path, out / jaw)
             for fdi, why in outside:
                 lines.append(f"Site {fdi} is outside the {jaw} scan ({why}): no sleeve for it.")
                 all_ok = False
             if guide_plan is None:
                 lines.append(f"No {jaw} guide: the scan does not reach any planned implant.")
                 continue
-            rep = G.run(res.aligned_scans[jaw], guide_plan, out / jaw)
-            files += [str(out / jaw / "surgical_guide.stl"), str(out / jaw / "guide_report.txt")]
+            rep = G.run(scan, guide_plan, out / jaw, settings)
+            stl = "surgical_guide.stl"
+            if cbct_only:
+                rep = CG.mark_report(out / jaw, rep, res.geometry)
+                stl = CG.STL_NAME
+            files += [str(out / jaw / stl), str(out / jaw / "guide_report.txt")]
             ok = rep["ok_to_print"]
             all_ok &= ok
-            lines.append(f"{jaw.capitalize()} guide: {'OK to print' if ok else 'DO NOT PRINT, see guide_report.txt'}.")
+            kind = " (CBCT-only, LOWER PRECISION: check the fit)" if cbct_only else ""
+            lines.append(f"{jaw.capitalize()} guide{kind}: {'OK to print' if ok else 'DO NOT PRINT, see guide_report.txt'}.")
         report = self.report_export(case, plan, out)
         files.append(report)
         return {"files": files, "ok": all_ok, "message": " ".join(lines)}
