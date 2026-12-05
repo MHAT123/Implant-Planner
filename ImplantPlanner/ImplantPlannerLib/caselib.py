@@ -581,7 +581,8 @@ def deterministic_zip(folder: Path, zip_path: Path) -> Path:
     folder = Path(folder)
     tmp = zip_path.with_suffix(".zip.tmp")
     with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for p in sorted(folder.rglob("*")):
+        # Sorted by the "/" path, case-sensitive, so Windows and macOS/Linux give the same .zip.
+        for p in sorted((q for q in folder.rglob("*") if q.is_file()), key=lambda q: q.relative_to(folder).as_posix()):
             if p.is_file():
                 info = zipfile.ZipInfo(f"{folder.name}/{p.relative_to(folder).as_posix()}", ZIP_DATE)
                 info.compress_type = zipfile.ZIP_DEFLATED
@@ -594,4 +595,5 @@ def deterministic_zip(folder: Path, zip_path: Path) -> Path:
 def export_name(case: CaseSummary) -> str:
     label = re.sub(r"[^A-Za-z0-9._ -]+", "", case.patient.replace("·", " ")).strip()
     label = re.sub(r"\s+", " ", label)
-    return f"{case.case_id} {label}".strip() if label else case.case_id
+    # Windows drops trailing dots and spaces from folder names ("J.D." -> "J.D"): never end on one.
+    return (f"{case.case_id} {label}" if label else case.case_id).rstrip(". ")

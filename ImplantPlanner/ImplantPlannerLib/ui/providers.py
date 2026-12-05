@@ -422,7 +422,7 @@ class WorkspaceBackend:
                 (out / "scans").mkdir(exist_ok=True)
                 shutil.copy2(path, out / "scans" / f"{jaw}_scan_aligned_LPS.stl")
 
-        files = sorted(p for p in out.rglob("*") if p.is_file())
+        files = sorted((p for p in out.rglob("*") if p.is_file()), key=lambda p: p.relative_to(out).as_posix())
         manifest = [f"Implant Planner export: {case.case_id}" + (f"  ({case.patient})" if case.patient else ""),
                     "Not a medical device: every result must be reviewed by the clinician.",
                     "All STL files are in the CBCT's DICOM patient coordinates (LPS, mm).",

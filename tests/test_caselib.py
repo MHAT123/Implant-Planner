@@ -118,7 +118,8 @@ def test_unknown_files_are_named_and_volume_with_labels(lib, tmp_path):
     case = lib.create()
     notes = lib.import_paths(case, [str(tmp_path / "scan.ply"), str(vol), str(lab)])
     assert any("Ignored scan.ply" in n for n in notes)
-    assert case.inputs["cbct"].endswith("inputs/cbct/cbct.nii.gz") and case.inputs["labels"].endswith("cbct_labels.nii.gz")
+    assert Path(case.inputs["cbct"]) == lib.root / case.case_id / "inputs" / "cbct" / "cbct.nii.gz"
+    assert case.inputs["labels"].endswith("cbct_labels.nii.gz")
 
 
 def test_new_cbct_clears_what_belonged_to_the_old_one(lib, tmp_path):
@@ -156,7 +157,7 @@ def test_damaged_case_file_does_not_hide_the_others(lib):
 
 
 def test_deterministic_zip(tmp_path):
-    f = tmp_path / "IP-0001 J.D."
+    f = tmp_path / "IP-0001 J.D"
     (f / "plan").mkdir(parents=True)
     (f / "plan" / "a.json").write_text("{}")
     (f / "REPORT.html").write_text("<p>x</p>")
@@ -164,7 +165,7 @@ def test_deterministic_zip(tmp_path):
     (f / "REPORT.html").touch()
     z2 = C.deterministic_zip(f, tmp_path / "two.zip").read_bytes()
     assert z1 == z2
-    assert zipfile.ZipFile(tmp_path / "one.zip").namelist() == ["IP-0001 J.D./REPORT.html", "IP-0001 J.D./plan/a.json"]
+    assert zipfile.ZipFile(tmp_path / "one.zip").namelist() == ["IP-0001 J.D/REPORT.html", "IP-0001 J.D/plan/a.json"]
 
 
 @pytest.mark.parametrize("name,expected", [("DOE^JANE", "J.D."), ("van der Berg^Anna Maria", "A.M.V."),
@@ -176,6 +177,7 @@ def test_initials(name, expected):
 def test_export_name_is_safe():
     case = C.CaseSummary("IP-0003", patient="J.D.  ·  ID 12/4")
     assert C.export_name(case) == "IP-0003 J.D. ID 124"
+    assert C.export_name(C.CaseSummary("IP-0004", patient="J.D.")) == "IP-0004 J.D"  # no trailing dot (Windows)
 
 
 def test_launcher_puts_a_drop_into_the_library(lib, tmp_path, capsys):
