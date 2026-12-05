@@ -38,6 +38,21 @@ python tools/run_pipeline.py "D:\Scans\Patient 12"
 - **Deterministic**: the same input gives byte-identical output folders (tested). `--device cpu`
   gives the same AI result on every computer; a GPU (the default when present) is faster.
 
+## In the browser: open, adjust, keep and export your cases
+
+```
+python tools/web_planner.py
+```
+
+opens the planner in your web browser (served from this computer only). Drop a CBCT (DICOM folder,
+NIfTI or NRRD), with intraoral scans if you have them: the planner on this computer plans it
+automatically and the page opens the result. Or open the scan straight away and plan by hand (draw the
+arch, trace the canal, add implants). Cases are kept in the browser's storage on this computer with every
+adjustment, and listed on the start page. Export the adjusted plan (`tools/make_guide.py` makes the
+guide from it), the implants as STL, a printable report, or a backup of the whole case. A run made
+earlier opens too: `python tools/export_web_case.py "<case> plan"` writes a `.ipcase` to drop on the page.
+Details, accuracy and tests: [web/README.md](web/README.md).
+
 ## What stage 1 does
 
 Press **Run** and the module:
